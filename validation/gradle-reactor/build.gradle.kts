@@ -10,8 +10,13 @@ repositories {
     mavenCentral()
 }
 
+// -PaemFailOn=NONE keeps the proof run green when it only needs the reports. Only set it when the
+// property is present: a committed .aem-analyser.yml gate must still be able to decide.
+val aemFailOn = providers.gradleProperty("aemFailOn")
+
 aemAnalyser {
-    // -PaemFailOn=NONE keeps the proof run green when it only needs the reports.
-    failOn = providers.gradleProperty("aemFailOn").getOrElse("ERROR")
+    if (aemFailOn.isPresent) {
+        failOn = aemFailOn.get()
+    }
     enableSonar = false
 }
