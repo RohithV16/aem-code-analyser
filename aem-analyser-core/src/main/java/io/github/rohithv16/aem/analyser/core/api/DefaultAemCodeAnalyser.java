@@ -286,7 +286,12 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
         javaFiles.sort(Comparator.naturalOrder());
 
         JavaSourceParser parser = new JavaSourceParser();
-        parser.setProjectConstants(scanStringConstants(javaFiles, context.maxFileSizeBytes()));
+        java.util.Map<String, String> projectConstants =
+                scanStringConstants(javaFiles, context.maxFileSizeBytes());
+        parser.setProjectConstants(projectConstants);
+        // The parse folds these constants into annotation values, so they are part of the cache key:
+        // a PID renamed in one file changes what every other file's parse produces.
+        cache.setProjectConstants(projectConstants);
         List<JavaSourceParseResult> results = new ArrayList<>(javaFiles.size());
         long deadlineNanos = context.timeoutMillis() > 0
                 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(context.timeoutMillis())

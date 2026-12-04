@@ -172,6 +172,62 @@ class ParseCacheTest {
     }
 
     @Test
+    void editingAProjectConstantInvalidatesEveryParseThatFoldsIt() throws Exception {
+        writeProject();
+        write("core/src/main/java/com/example/Consts.java", """
+                package com.example;
+                public final class Consts {
+                    public static final String PID = "com.example.bound.pid";
+                }
+                """);
+        write("core/src/main/java/com/example/Bound.java", """
+                package com.example;
+                import org.osgi.service.component.annotations.Component;
+                @Component(configurationPid = Consts.PID, service = Runnable.class)
+                public class Bound implements Runnable {
+                    @Override
+                    public void run() {
+                    }
+                }
+                """);
+        write("ui.apps/src/main/content/jcr_root/apps/example/osgiconfig/config/com.example.bound.pid.cfg.json", """
+                {
+                  "enabled": true
+                }
+                """);
+
+        AnalysisReport bound = analyze(true);
+        assertEquals(0, dead001(bound), () -> "the config binds the component: " + messages(bound));
+
+        // Edit ONLY the constants file: Bound.java stays byte-identical, so its cache key does not
+        // change on content alone. The folded PID does, which is what #86 is about.
+        Files.writeString(projectRoot.resolve("core/src/main/java/com/example/Consts.java"), """
+                package com.example;
+                public final class Consts {
+                    public static final String PID = "com.example.renamed.pid";
+                }
+                """);
+
+        AnalysisReport warm = analyze(true);
+        AnalysisReport cold = analyze(false);
+        assertEquals(1, dead001(warm),
+                () -> "a warm cache must see the rename and orphan the old config: " + messages(warm));
+        assertEquals(dead001(cold), dead001(warm), "a warm run must agree with --no-cache");
+    }
+
+    private long dead001(AnalysisReport report) {
+        return report.violations().stream()
+                .filter(v -> RuleId.AEM_DEAD_001.id().equals(v.ruleId()))
+                .count();
+    }
+
+    private static String messages(AnalysisReport report) {
+        return report.violations().stream()
+                .map(v -> v.ruleId() + " " + v.message())
+                .reduce("", (a, b) -> a + "\n  " + b);
+    }
+
+    @Test
     void noCacheWritesNothing() throws Exception {
         writeProject();
 
