@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Proves the Gradle plugin the way a Gradle user experiences it: the task runs once, is UP-TO-DATE
-# on an unchanged tree, replays FROM-CACHE after a clean, re-runs on a content change, and fails the
-# build at the configured severity.
+# Proves the Gradle plugin the way a Gradle user experiences it: the documented coordinate is
+# publishable, the task runs once, is UP-TO-DATE on an unchanged tree, replays FROM-CACHE after a
+# clean, re-runs on a content change, and fails the build at the configured severity.
 #
 # Needs a Gradle 8.10+ installation: set GRADLE_HOME, have `gradle` on PATH, or let this script
 # download the distribution into .gradle-dist/ (skipped with a clear message when offline).
@@ -43,6 +43,33 @@ export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21 2>/dev/null || ech
 ( cd "$ROOT" && mvn -B -ntp -q -DskipTests install -pl aem-analyser-core -am )
 
 ( cd "$PLUGIN" && "$GRADLE" -q build ) || fail "the plugin does not build"
+
+# ── the coordinate a consumer resolves ─────────────────────────────────────────────────────────
+# The version in the README must be the version the build produces: `current:` in the site data,
+# which the release job rewrites before it publishes.
+DOCUMENTED_VERSION="$(awk '/^current:[[:space:]]*/{print $2; exit}' "$ROOT/docs/_data/version.yml")"
+BUILT_VERSION="$(cd "$PLUGIN" && "$GRADLE" -q properties | awk -F': ' '/^version:/{print $2; exit}')"
+[[ -n "$DOCUMENTED_VERSION" && "$BUILT_VERSION" == "$DOCUMENTED_VERSION" ]] \
+  || fail "plugin version '$BUILT_VERSION' does not match docs/_data/version.yml ('$DOCUMENTED_VERSION')"
+printf 'VERSION    ok (%s from docs/_data/version.yml)\n' "$BUILT_VERSION"
+
+# Publish into a throwaway file repository: the real target is GitHub Packages, which needs a
+# token. This proves the marker + plugin artifact pair exists, and that the plugin POM pins the
+# core at the released version rather than a SNAPSHOT.
+REACTOR_VERSION="$(awk -F'[<>]' '/<version>/{print $3; exit}' "$ROOT/pom.xml")"
+STAGING="$(mktemp -d)"
+trap 'rm -rf "$STAGING"' EXIT
+( cd "$PLUGIN" && "$GRADLE" -q publish -Pversion="$REACTOR_VERSION" \
+    -Pgpr.url="file://$STAGING" --console=plain >/dev/null ) || fail "the plugin does not publish"
+MARKER_REPO="$STAGING/io/github/rohithv16/aem-analyser/io.github.rohithv16.aem-analyser.gradle.plugin/$REACTOR_VERSION"
+grep -q "<artifactId>io.github.rohithv16.aem-analyser.gradle.plugin</artifactId>" "$MARKER_REPO"/*.pom \
+  || fail "the plugin marker was not published"
+PLUGIN_REPO="$STAGING/io/github/rohithv16/aem-analyser-gradle-plugin/$REACTOR_VERSION"
+grep -q "<artifactId>aem-analyser-core</artifactId>" "$PLUGIN_REPO"/*.pom \
+  || fail "the plugin POM does not depend on aem-analyser-core"
+grep -q "<version>$REACTOR_VERSION</version>" "$PLUGIN_REPO"/*.pom \
+  || fail "the plugin POM does not pin core to $REACTOR_VERSION"
+printf 'PUBLISH    ok (marker + plugin artifact %s)\n' "$REACTOR_VERSION"
 
 run() { ( cd "$FIXTURE" && "$GRADLE" aemAnalyserCheck "$@" 2>&1 ); }
 
