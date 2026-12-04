@@ -31,9 +31,18 @@ public final class AemAnalyserPlugin implements Plugin<Project> {
             task.setDescription("Analyses the whole AEM project for cross-module defects.");
             task.getProjectDirectory().convention(project.getLayout().getProjectDirectory());
             task.getProjectFiles().from(project.fileTree(project.getProjectDir(), tree -> {
-                // Reports are written inside the tree, so the build directory cannot be an input.
-                tree.exclude("build/**", ".gradle/**", "target/**", "node_modules/**",
-                        ".git/**", "**/*.class", "out/**");
+                // Reports are written inside the root build directory, and every subproject writes
+                // its classes, jars and generated sources into its own build/. A task whose inputs
+                // contain those outputs is never UP-TO-DATE in a multi-module build, so the
+                // exclusions are doubled: once anchored at the root and once for nested directories
+                // (`build/**` alone only prunes <root>/build).
+                tree.exclude("build/**", "**/build/**",
+                        ".gradle/**", "**/.gradle/**",
+                        "target/**", "**/target/**",
+                        "out/**", "**/out/**",
+                        ".git/**", "**/.git/**",
+                        "node_modules/**", "**/node_modules/**",
+                        "**/*.class");
             }));
             task.getOutputDirectory().convention(
                     project.getLayout().getBuildDirectory().dir("aem-analyser"));
