@@ -18,6 +18,15 @@ dependencies {
     // The plugin drives the core API in-process: no `java -jar`, so Gradle can cache the task on
     // the project tree instead of shelling out to a process it cannot introspect.
     implementation("io.github.rohithv16:aem-analyser-core:${version}")
+
+    testImplementation(gradleTestKit())
+    testImplementation(platform("org.junit:junit-bom:5.10.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 java {

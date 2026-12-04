@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.analyser.gradle;
 
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.language.base.plugins.LifecycleBasePlugin;
 
 /**
  * Registers the {@code aemAnalyser} extension and the {@code aemAnalyserCheck} task, and wires the
@@ -41,6 +42,12 @@ public final class AemAnalyserPlugin implements Plugin<Project> {
             task.getMaxWarnings().convention(extension.getMaxWarnings());
         });
 
-        project.getTasks().named("check").configure(task -> task.dependsOn(TASK_NAME));
+        // `check` only exists once the base lifecycle plugin is applied — java applies it, but a
+        // content-only module or an aggregator root usually does not. withPlugin is late and
+        // optional: the analyser must never make `gradle help` fail just because it has no `check`,
+        // and aemAnalyserCheck stays runnable by name either way.
+        project.getPluginManager().withPlugin("base", applied ->
+                project.getTasks().named(LifecycleBasePlugin.CHECK_TASK_NAME)
+                        .configure(task -> task.dependsOn(TASK_NAME)));
     }
 }
