@@ -72,6 +72,9 @@ public final class AemCloud009Rule implements RuleEvaluator {
         }
         List<ModuleDescriptor> containers = modules.stream()
                 .filter(module -> module.classification() == ModuleClassification.CONTAINER_MODULE)
+                // A container's <embeddeds> live in its POM. A Gradle container exposes no such
+                // metadata, so reporting its modules as unreachable would be a guess.
+                .filter(module -> module.pomPath() != null)
                 .toList();
         if (containers.isEmpty()) {
             return List.of();

@@ -26,17 +26,6 @@ class AemAnalyserCachingTest extends AbstractGradlePluginTest {
                 rootProject.name = "multi-module"
                 include(":ui.apps")
                 """);
-        // Discovery still needs a build descriptor at this point in the branch: see #80.
-        write("pom.xml", """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <project xmlns="http://maven.apache.org/POM/4.0.0">
-                  <modelVersion>4.0.0</modelVersion>
-                  <groupId>com.example</groupId>
-                  <artifactId>multi-module</artifactId>
-                  <version>1.0.0</version>
-                  <packaging>pom</packaging>
-                </project>
-                """);
         write("build.gradle.kts", """
                 plugins {
                     id("io.github.rohithv16.aem-analyser")
