@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -53,6 +54,13 @@ public final class ParseCache {
      */
     private static final String IMPLEMENTATION = implementationFingerprint();
 
+    /**
+     * Digest of the project's {@code static final String} constants. A Java parse is not a function
+     * of its own bytes: annotation values are folded from constants declared in other files, so the
+     * constants are part of the input and must be part of the key.
+     */
+    private volatile String constantsDigest = "";
+
     private final Path directory;
     private final String version;
     private final long maxFileSizeBytes;
@@ -88,6 +96,36 @@ public final class ParseCache {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    /**
+     * Records the project-wide constant table the parser folds into annotation values. Call before
+     * the first {@link #getJava(Path)} of a run: two runs that disagree about a constant must not
+     * share an entry, because the cached result would carry the other run's folded value.
+     */
+    public void setProjectConstants(Map<String, String> constants) {
+        this.constantsDigest = digestOf(constants);
+    }
+
+    private static String digestOf(Map<String, String> constants) {
+        if (constants == null || constants.isEmpty()) {
+            return "";
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            constants.entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .forEach(entry -> {
+                        digest.update(entry.getKey().getBytes(StandardCharsets.UTF_8));
+                        digest.update((byte) '=');
+                        digest.update(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                        digest.update((byte) 0);
+                    });
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            // Cannot hash it: fall back to a value that never matches a stored entry.
+            return "unknown-" + constants.size();
+        }
     }
 
     public Optional<JavaSourceParseResult> getJava(Path file) {
@@ -175,7 +213,7 @@ public final class ParseCache {
         if (!enabled || file == null) {
             return Optional.empty();
         }
-        String key = keyOf(file);
+        String key = keyOf(file, kind);
         used.add(key);
         Path entry = directory.resolve(key + ".json");
         if (!Files.isRegularFile(entry)) {
@@ -209,7 +247,7 @@ public final class ParseCache {
             return;
         }
         Path normalized = file.toAbsolutePath().normalize();
-        String key = keyOf(normalized);
+        String key = keyOf(normalized, kind);
         used.add(key);
         try {
             Files.createDirectories(directory);
@@ -256,12 +294,17 @@ public final class ParseCache {
      * with identical content from sharing one entry, which would otherwise hand the second file the
      * first file's paths and line numbers.
      */
-    private String keyOf(Path file) {
+    private String keyOf(Path file, String kind) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             digest.update(Files.readAllBytes(file));
             digest.update((byte) 0);
             digest.update(file.toAbsolutePath().normalize().toString().getBytes(StandardCharsets.UTF_8));
+            if (KIND_JAVA.equals(kind) && !constantsDigest.isEmpty()) {
+                // A rename in a constants class changes what every other Java file folds in.
+                digest.update((byte) 0);
+                digest.update(constantsDigest.getBytes(StandardCharsets.UTF_8));
+            }
             return HexFormat.of().formatHex(digest.digest());
         } catch (IOException | NoSuchAlgorithmException e) {
             throw new IllegalStateException("Cannot hash " + file, e);
