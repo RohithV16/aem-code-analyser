@@ -443,7 +443,7 @@ jobs:
 | `java-version` | `21` | JDK that runs Maven and the analyser. |
 | `version` | `1.0.10` | `aem-analyser-maven-plugin` version the action invokes. |
 | `working-directory` | `.` | Project root to analyse, relative to the workspace. |
-| `upload-sarif` | `auto` | `auto` probes for code-scanning access, `true` always uploads, `false` never does. |
+| `upload-sarif` | `auto` | `auto` probes the code-scanning API with the job's `github.token` and uploads when the job grants `security-events: write` (a 401 fails the step instead of silently skipping the upload), `true` always uploads, `false` never does. |
 
 Outputs: `annotations`, `sarif` and `html` (report paths), plus `errors`, `warnings` and `notices`
 counts for downstream steps.

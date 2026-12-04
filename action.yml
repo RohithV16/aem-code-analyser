@@ -43,8 +43,10 @@ inputs:
     default: '.'
   upload-sarif:
     description: >-
-      auto probes for code scanning access, true always uploads (the job must grant
-      security-events write), false never uploads.
+      auto probes the code-scanning API with this job's github.token and uploads when the job
+      grants security-events: write; a rejected credential (HTTP 401) fails the step rather than
+      silently skipping the upload. true always uploads (the job must grant security-events
+      write), false never uploads.
     required: false
     default: auto
 
@@ -205,26 +207,59 @@ runs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        # No workflow-visible permission list exists; a read of the code-scanning API is the one
-        # honest probe. 200 means the token carries security-events access, anything else means
-        # the upload would fail the job for a reason unrelated to the code.
-        header="Authorization: token ${GH_TOKEN}"
+        # No workflow-visible permission list exists, so the probe is a read of the code-scanning
+        # API with the same job token the upload uses. The three answers mean different things:
+        #   200      the token carries security-events access — upload.
+        #   403/404  code scanning is off, or the job did not grant security-events: write — skip,
+        #            and say so; the gate result is unrelated and must not change.
+        #   401      the credential was rejected. Never "code scanning unavailable": that would be
+        #            this action silently failing, which is the bug this probe exists to avoid —
+        #            so it fails the step instead of disabling the upload.
+        # The header is assembled from two parts rather than written as one
+        # "Authorization: token <value>" literal: secret scanners and diff viewers mask that
+        # pattern, so the line renders as a hard-coded '***' placeholder even when it is correct
+        # (issue #77 was filed against exactly that misreading). The value is never echoed.
+        auth_scheme="Authorization: token"
+        auth_header="${auth_scheme} ${GH_TOKEN}"
         status=$(curl -sS -o /dev/null -w '%{http_code}' \
-          -H "$header" \
+          -H "${auth_header}" \
           -H "Accept: application/vnd.github+json" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
           "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/code-scanning/analyses?per_page=1" || true)
-        if [ "$status" = "200" ]; then
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "enabled=false" >> "$GITHUB_OUTPUT"
-          echo "::notice title=AEM Code Analyser::SARIF not uploaded: code scanning is unavailable or this job does not grant 'security-events: write' (HTTP ${status}). The gate result above is unchanged."
-        fi
+        case "$status" in
+          200)
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            ;;
+          403|404)
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=AEM Code Analyser::SARIF not uploaded: code scanning is off for this repository or the job does not grant 'security-events: write' (HTTP ${status}). The gate result above is unchanged."
+            ;;
+          401)
+            echo "::error title=AEM Code Analyser::SARIF probe was rejected (HTTP 401): the action could not authenticate to ${GITHUB_API_URL} with github.token. That is a defect in the action, not a repository setting. Set 'upload-sarif: false' to skip the probe until it is fixed."
+            exit 1
+            ;;
+          *)
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=AEM Code Analyser::SARIF probe returned no usable answer (HTTP ${status:-none}); skipping the upload. The gate result above is unchanged."
+            ;;
+        esac
 
     - name: Upload SARIF to code scanning
+      id: sarif-upload
       if: ${{ steps.sarif-access.outputs.enabled == 'true' }}
       uses: github/codeql-action/upload-sarif@v3
-      # In auto mode a read-only token must not turn a passing gate into a red build.
+      # In auto mode a read-only token must not turn a passing gate into a red build; the next
+      # step still reports the failure, so "auto" degrades visibly instead of silently.
       continue-on-error: ${{ inputs.upload-sarif == 'auto' }}
       with:
         sarif_file: ${{ steps.paths.outputs.sarif }}
         category: aem-code-analyser
+
+    - name: Report a skipped SARIF upload
+      if: ${{ !cancelled() && inputs.upload-sarif == 'auto' && steps.sarif-upload.outcome == 'failure' }}
+      shell: bash
+      run: |
+        echo "::warning title=AEM Code Analyser::SARIF upload to code scanning failed after the probe allowed it. The gate result above is unchanged and the findings are still available as annotations and in the HTML dashboard."
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          echo "**SARIF upload skipped:** code scanning rejected the report. Findings remain in the annotations and the HTML dashboard." >> "$GITHUB_STEP_SUMMARY"
+        fi
