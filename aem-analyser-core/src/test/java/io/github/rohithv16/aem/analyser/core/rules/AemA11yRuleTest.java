@@ -88,6 +88,25 @@ class AemA11yRuleTest {
         assertTrue(evaluate002().isEmpty(), () -> "A named icon link must stay silent: " + evaluate002());
     }
 
+    @Test
+    void dataSlyTextSuppliesAnAccessibleName() throws Exception {
+        write("link-labels.html", """
+                <a href="${model.homeUrl}" data-sly-text="${model.homeLabel}"></a>
+                <a href="${item.url}"><span data-sly-text="${item.title}"></span></a>
+                <a href="${item.url}" data-sly-attribute.title="${model.title}"></a>
+                <a href="${item.url}"></a>
+                <a href="${item.url}" class="icon"><img src="i.svg" alt=""></a>
+                """);
+
+        List<Violation> anchors = evaluate002();
+        assertEquals(2, anchors.size(),
+                () -> "data-sly-text names the link; only the two truly nameless anchors may be reported: "
+                        + anchors);
+        assertEquals(List.of(4, 5),
+                anchors.stream().map(v -> v.region().startLine()).sorted().toList(),
+                () -> "An empty anchor and a nameless icon link keep firing: " + anchors);
+    }
+
     private void write(String name, String content) throws Exception {
         Path components = root.resolve("ui.apps/src/main/content/jcr_root/apps/acme/components/zzprobe");
         Files.createDirectories(components);

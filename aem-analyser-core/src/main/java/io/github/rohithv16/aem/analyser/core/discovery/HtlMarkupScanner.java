@@ -48,6 +48,10 @@ public final class HtlMarkupScanner {
     private static final Pattern INNER_IMG_WITH_ALT = Pattern.compile(
             "<img\\b[^>]*\\balt\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
             Pattern.CASE_INSENSITIVE);
+    /** {@code data-sly-text="…"} — HTL supplies the element's text at render time. */
+    private static final Pattern DATA_SLY_TEXT = Pattern.compile(
+            "\\bdata-sly-text\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+            Pattern.CASE_INSENSITIVE);
 
     /**
      * One start tag. {@code innerHtml} is {@code null} when the element has no closing tag in the
@@ -297,6 +301,25 @@ public final class HtlMarkupScanner {
 
     private static int columnOf(int[] lineStarts, int offset) {
         return offset - lineStarts[lineOf(lineStarts, offset) - 1] + 1;
+    }
+
+    /**
+     * True when an element inside {@code innerHtml} renders its text through {@code data-sly-text}.
+     * HTL writes the expression into the element's text content at render time, so the static
+     * markup is empty while the rendered anchor does have a name.
+     */
+    public static boolean hasDataSlyText(String innerHtml) {
+        if (innerHtml == null) {
+            return false;
+        }
+        Matcher matcher = DATA_SLY_TEXT.matcher(innerHtml);
+        while (matcher.find()) {
+            String value = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            if (value != null && !value.strip().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when an {@code <img>} inside {@code innerHtml} carries a non-blank alt. */
