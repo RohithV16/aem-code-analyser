@@ -14,6 +14,12 @@ GRADLE_VERSION="${GRADLE_VERSION:-8.10}"
 
 fail() { printf 'GRADLE PROOF FAILED: %s\n' "$1" >&2; exit 1; }
 
+# The invalidation step edits a tracked fixture file on purpose. Restore it on the way out so
+# running the proof never leaves the repository dirty.
+FIXTURE_SOURCE="validation/gradle-reactor/src/main/java/com/example/fixture/BetaServlet.java"
+restore_fixture() { git -C "$ROOT" checkout -- "$FIXTURE_SOURCE" 2>/dev/null || true; }
+trap restore_fixture EXIT
+
 resolve_gradle() {
   if [[ -n "${GRADLE_HOME:-}" && -x "$GRADLE_HOME/bin/gradle" ]]; then
     echo "$GRADLE_HOME/bin/gradle"; return
@@ -58,7 +64,10 @@ printf 'VERSION    ok (%s from docs/_data/version.yml)\n' "$BUILT_VERSION"
 # core at the released version rather than a SNAPSHOT.
 REACTOR_VERSION="$(awk -F'[<>]' '/<version>/{print $3; exit}' "$ROOT/pom.xml")"
 STAGING="$(mktemp -d)"
-trap 'rm -rf "$STAGING"' EXIT
+# One EXIT trap only: a second `trap ... EXIT` replaces the first, which is how the fixture
+# restore above silently stopped happening.
+restore_fixture_and_cleanup() { rm -rf "$STAGING"; restore_fixture; }
+trap restore_fixture_and_cleanup EXIT
 ( cd "$PLUGIN" && "$GRADLE" -q publish -Pversion="$REACTOR_VERSION" \
     -Pgpr.url="file://$STAGING" --console=plain >/dev/null ) || fail "the plugin does not publish"
 MARKER_REPO="$STAGING/io/github/rohithv16/aem-analyser/io.github.rohithv16.aem-analyser.gradle.plugin/$REACTOR_VERSION"
