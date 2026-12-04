@@ -23,6 +23,11 @@ public final class AnalyserConfigLoader {
         return YAML.readValue(Files.newBufferedReader(file), AnalyserConfig.class);
     }
 
+    /** Parses an already-read config document, for callers that track the file themselves. */
+    public static AnalyserConfig parse(String yaml) throws IOException {
+        return YAML.readValue(yaml, AnalyserConfig.class);
+    }
+
     public static AnalyserConfig loadIfPresent(Path projectRoot) throws IOException {
         Path defaultFile = projectRoot.resolve(DEFAULT_FILE);
         return Files.isRegularFile(defaultFile) ? load(defaultFile) : AnalyserConfig.empty();

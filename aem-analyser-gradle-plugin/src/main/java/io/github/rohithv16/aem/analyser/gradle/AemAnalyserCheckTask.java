@@ -6,9 +6,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.Input;
@@ -21,6 +23,8 @@ import org.gradle.api.tasks.TaskAction;
 import io.github.rohithv16.aem.analyser.core.api.AnalysisContext;
 import io.github.rohithv16.aem.analyser.core.api.AnalysisException;
 import io.github.rohithv16.aem.analyser.core.api.DefaultAemCodeAnalyser;
+import io.github.rohithv16.aem.analyser.core.config.AnalyserConfig;
+import io.github.rohithv16.aem.analyser.core.config.AnalyserConfigLoader;
 import io.github.rohithv16.aem.analyser.core.export.ExportException;
 import io.github.rohithv16.aem.analyser.core.export.SarifReportExporter;
 import io.github.rohithv16.aem.analyser.core.export.TextReportExporter;
@@ -32,8 +36,9 @@ import io.github.rohithv16.aem.analyser.core.model.report.Violation;
  * Analyses the project in-process and writes SARIF plus a console-shaped text report.
  *
  * <p>Declared inputs are the project tree (relative-path sensitive, so moving the checkout does not
- * invalidate the cache) and the three gate knobs. Declared outputs are the report files. With no
- * change to either, Gradle reports {@code UP-TO-DATE} or replays the entry from the build cache.</p>
+ * invalidate the cache), the committed {@code .aem-analyser.yml} and the three gate knobs. Declared
+ * outputs are the report files. With no change to either, Gradle reports {@code UP-TO-DATE} or
+ * replays the entry from the build cache.</p>
  */
 @CacheableTask
 public abstract class AemAnalyserCheckTask extends DefaultTask {
@@ -50,6 +55,16 @@ public abstract class AemAnalyserCheckTask extends DefaultTask {
     /** The reactor root: one analysis over every module, which is the point of the tool. */
     @org.gradle.api.tasks.Internal
     public abstract org.gradle.api.file.DirectoryProperty getProjectDirectory();
+
+    /**
+     * The committed {@code .aem-analyser.yml}, the same file the CLI and the Maven mojo read. The
+     * collection is empty when the project has no config, which is why it is a file collection
+     * rather than a required input; when it exists Gradle tracks it, so editing the waiver re-runs
+     * the task instead of replaying a cached report.
+     */
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    public abstract ConfigurableFileCollection getConfigFiles();
 
     /** Where {@code aem-analyser.sarif} and {@code aem-analyser.txt} are written. */
     @OutputDirectory
@@ -68,14 +83,20 @@ public abstract class AemAnalyserCheckTask extends DefaultTask {
     public void analyse() {
         Path root = getProjectDirectory().get().getAsFile().toPath();
         Path output = getOutputDirectory().get().getAsFile().toPath();
-        String failOn = getFailOn().get().trim().toUpperCase(java.util.Locale.ROOT);
+        AnalyserConfig config = loadConfig(root);
+        String failOn = getFailOn().get().trim().toUpperCase(Locale.ROOT);
 
         AnalysisReport report;
         try {
             Files.createDirectories(output);
             report = new DefaultAemCodeAnalyser().analyze(AnalysisContext.builder(root)
                     .enableSonar(getEnableSonar().get())
+                    .ignoredServices(config.allowlists().services())
+                    .ignoredConfigPaths(config.allowlists().configPaths())
                     .build());
+            // Disabled rules and severity overrides are applied before the reports are written and
+            // before the gate counts, so a waiver mutes the finding everywhere, not just in CI.
+            report = config.apply(report);
             write(output.resolve("aem-analyser.sarif"), new SarifReportExporter(), report);
             write(output.resolve("aem-analyser.txt"), new TextReportExporter(), report);
         } catch (AnalysisException | ExportException | IOException e) {
@@ -116,6 +137,21 @@ public abstract class AemAnalyserCheckTask extends DefaultTask {
             default -> throw new GradleException("aemAnalyser.failOn must be NONE, ERROR, WARNING or INFO"
                     + " but was '" + failOn + "'.");
         };
+    }
+
+    /**
+     * The committed configuration, or an empty one. Loading it through the core loader — the same
+     * one the CLI and the Maven mojo use — is what keeps the three entry points on one gate. The
+     * gate knobs themselves are seeded by the plugin at configuration time, so an explicit value in
+     * the build script still wins over the committed default.
+     */
+    private AnalyserConfig loadConfig(Path root) {
+        try {
+            return AnalyserConfigLoader.loadIfPresent(root);
+        } catch (IOException e) {
+            throw new GradleException("AEM Code Analyser could not read "
+                    + root.resolve(AnalyserConfigLoader.DEFAULT_FILE) + ": " + e.getMessage(), e);
+        }
     }
 
     private static long count(AnalysisReport report, Severity severity) {
