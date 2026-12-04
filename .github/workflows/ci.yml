@@ -338,6 +338,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # `mvn deploy` above runs the install phase, so the released core is already in ~/.m2 for the
+      # plugin to link against. The plugin publishes the marker
+      # `io.github.rohithv16.aem-analyser:...gradle.plugin` plus the plugin artifact, which together
+      # are what `plugins { id("io.github.rohithv16.aem-analyser") version "..." }` resolves.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10'
+
+      - name: Publish the Gradle plugin to GitHub Packages
+        working-directory: aem-analyser-gradle-plugin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: gradle --no-daemon --console=plain -Pversion="$VERSION" publish
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -349,6 +366,7 @@ jobs:
             target/release-assets/aem-analyser-cli-*.jar
             target/release-assets/aem-analyser-maven-plugin-*.jar
             target/release-assets/aem-analyser-core-*.jar
+            aem-analyser-gradle-plugin/build/libs/aem-analyser-gradle-plugin-*.jar
             target/release-assets/*.pom
             target/release-assets/SHA256SUMS.txt
           body: |

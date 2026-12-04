@@ -8,11 +8,15 @@ All notable changes to this project are documented here. The format follows
 ### ⚠ Migration — baselines written before 1.1.0
 
 - **A Gradle plugin: `io.github.rohithv16.aem-analyser`.** `aemAnalyserCheck` is a `@CacheableTask`
-  wired into `check`. It drives the core API in-process and declares the project tree as an input
-  and SARIF/text as outputs, so an unchanged tree is `UP-TO-DATE` and a clean build replays
-  `FROM-CACHE`. The same `failOn`/`enableSonar`/`maxWarnings` knobs as the Maven plugin, because a
-  project that moves between the two must not discover a different gate. `scripts/run-gradle-plugin-check.sh`
-  proves all four states plus the failing exit code.
+  wired into `check` when the project has one. It drives the core API in-process and declares the
+  project tree as an input and SARIF/text as outputs, so an unchanged tree is `UP-TO-DATE` and a
+  clean build replays `FROM-CACHE` — subproject `build/` directories excluded, so a multi-module
+  build caches too. It reads the committed `.aem-analyser.yml` (disabled rules, allowlists and the
+  `gate:` block) and analyses a project without a `pom.xml` from its `settings.gradle(.kts)` module
+  graph. The same `failOn`/`enableSonar`/`maxWarnings` knobs as the Maven plugin, because a project
+  that moves between the two must not discover a different gate. The release workflow publishes the
+  plugin marker and artifact to GitHub Packages. `scripts/run-gradle-plugin-check.sh` proves the
+  published coordinate, all four cache/gate states, and the failing exit code.
 
 - **`.aem-analyser-baseline.json` files must be regenerated.** Baseline fingerprints now hash the
   rule id, subtype, normalised path and the finding's verbatim message instead of a

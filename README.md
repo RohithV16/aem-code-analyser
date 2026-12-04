@@ -338,30 +338,68 @@ To automatically enforce dead-code quality checks in any AEM project during `mvn
 
 ### Gradle
 
-`io.github.rohithv16.aem-analyser` registers a cacheable `aemAnalyserCheck` task and wires it into
-`check`. It calls the core API in-process — not `java -jar` — so the project tree is a declared
-input and the reports are declared outputs:
+`io.github.rohithv16.aem-analyser` registers a cacheable `aemAnalyserCheck` task; when the project
+also has a `check` task (the `java` or `base` plugin) it is wired into it. It calls the core API
+in-process — not `java -jar` — so the project tree is a declared input and the reports are declared
+outputs.
+
+The plugin is published to **GitHub Packages** by the release workflow. GitHub's Maven registry
+authenticates every read, so a consumer needs a token with `read:packages` in
+`~/.gradle/gradle.properties`:
+
+```properties
+gpr.user=your-github-user
+gpr.key=ghp_your_token_with_read_packages
+```
 
 ```kotlin
 // settings.gradle.kts
 pluginManagement {
-    repositories { mavenLocal(); gradlePluginPortal() }
+    repositories {
+        maven {
+            url = uri("https://maven.pkg.github.com/RohithV16/aem-code-analyser")
+            credentials {
+                username = providers.gradleProperty("gpr.user").get()
+                password = providers.gradleProperty("gpr.key").get()
+            }
+        }
+        gradlePluginPortal()
+    }
 }
 
 // build.gradle.kts
 plugins { id("io.github.rohithv16.aem-analyser") version "1.1.0" }
 
 aemAnalyser {
-    failOn = "WARNING"   // NONE | ERROR | WARNING | INFO
+    failOn = "WARNING"   // NONE | ERROR | WARNING | INFO (default: the committed gate)
     enableSonar = false  // halve the runtime when the Sonar phase is not wanted
     maxWarnings = -1     // fail only above N warnings
 }
 ```
 
+`1.1.0` is the first release that publishes the plugin; afterwards the version is the one the site
+lists (`current:` in `docs/_data/version.yml`). The plugin is **not** on Maven Central: the marker
+coordinate above exists only in GitHub Packages, which is why the credentials are required.
+
+The task reads the same `.aem-analyser.yml` as the CLI and the Maven plugin — disabled rules,
+allowlists and the `gate:` block (`failOn`, `maxWarnings`) apply — and a project with no `pom.xml`
+is analysed from its `settings.gradle(.kts)` module graph, so a Gradle-only AEM reactor works.
+`aemAnalyser { failOn = ... }` overrides the committed gate for one build; `check` is only wired
+when it exists, so the plugin also applies to a content-only module or an aggregator root.
+
 What that buys over wrapping the CLI in a `JavaExec`: an unchanged tree reports
 `> Task :aemAnalyserCheck UP-TO-DATE`, a clean build replays `FROM-CACHE`, and a content change
-re-runs the analysis — all verified by `scripts/run-gradle-plugin-check.sh`, which asserts each of
-those four states plus the gate's exit code.
+re-runs the analysis — all verified by `scripts/run-gradle-plugin-check.sh` (which also publishes
+the marker into a throwaway repository and asserts the coordinate a consumer resolves).
+
+Working on the analyser itself? Build the plugin from the checkout instead of a repository:
+
+```kotlin
+// settings.gradle.kts
+pluginManagement {
+    includeBuild("../aem-code-analyser/aem-analyser-gradle-plugin")
+}
+```
 
 ### GitHub Actions
 
@@ -405,7 +443,7 @@ jobs:
 | `java-version` | `21` | JDK that runs Maven and the analyser. |
 | `version` | `1.0.10` | `aem-analyser-maven-plugin` version the action invokes. |
 | `working-directory` | `.` | Project root to analyse, relative to the workspace. |
-| `upload-sarif` | `auto` | `auto` probes for code-scanning access, `true` always uploads, `false` never does. |
+| `upload-sarif` | `auto` | `auto` probes the code-scanning API with the job's `github.token` and uploads when the job grants `security-events: write` (a 401 fails the step instead of silently skipping the upload), `true` always uploads, `false` never does. |
 
 Outputs: `annotations`, `sarif` and `html` (report paths), plus `errors`, `warnings` and `notices`
 counts for downstream steps.

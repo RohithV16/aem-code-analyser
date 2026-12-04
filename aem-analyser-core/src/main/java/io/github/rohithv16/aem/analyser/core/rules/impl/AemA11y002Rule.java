@@ -23,8 +23,9 @@ import java.util.Locale;
  *   <li>no {@code href} and no {@code data-sly-attribute.href}: the element is styled as a link
  *       but is not focusable, so keyboard users cannot reach it (WCAG 2.4.4);</li>
  *   <li>an {@code href} whose only content is an image or icon and which exposes no accessible
- *       name — no text, no {@code aria-label}/{@code aria-labelledby}/{@code title}, and no
- *       descendant image with a non-blank {@code alt} (WCAG 2.4.4/4.1.2).</li>
+ *       name — no text, no {@code aria-label}/{@code aria-labelledby}/{@code title}, no descendant
+ *       image with a non-blank {@code alt}, and no {@code data-sly-text} that supplies the name at
+ *       render time (WCAG 2.4.4/4.1.2).</li>
  * </ul>
  *
  * <p>Anchors used as in-page targets ({@code name} or {@code id} without {@code href}), anchors
@@ -103,7 +104,11 @@ public final class AemA11y002Rule implements RuleEvaluator {
         if (tag.hasNonBlankAttribute("aria-label")
                 || tag.hasNonBlankAttribute("aria-labelledby")
                 || tag.hasNonBlankAttribute("title")
-                || tag.hasAttribute("data-sly-attribute.aria-label")) {
+                || tag.hasAttribute("data-sly-attribute.aria-label")
+                || tag.hasNonBlankAttribute("data-sly-attribute.title")
+                || tag.hasNonBlankAttribute("data-sly-attribute.aria-labelledby")
+                // data-sly-text writes the anchor's own text at render time.
+                || tag.hasNonBlankAttribute("data-sly-text")) {
             return true;
         }
         if (tag.textContent() != null && !tag.textContent().isBlank()) {
@@ -113,7 +118,8 @@ public final class AemA11y002Rule implements RuleEvaluator {
         if (inner == null) {
             return true;
         }
-        if (HtlMarkupScanner.hasImageWithAlt(inner)) {
+        if (HtlMarkupScanner.hasImageWithAlt(inner)
+                || HtlMarkupScanner.hasDataSlyText(inner)) {
             return true;
         }
         // An inline SVG can name itself with a <title> child.

@@ -22,11 +22,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Generic recursive Maven reactor discovery engine (FEAT-DISC-01/02).
+ * Generic recursive reactor discovery engine (FEAT-DISC-01/02).
  * Traverses nested POM hierarchies at arbitrary depth without hardcoded module paths,
  * resolving parent-child inheritance and default-active profiles.
+ *
+ * <p>When the root has no {@code pom.xml} the engine reads the Gradle project graph instead:
+ * {@code settings.gradle(.kts)} supplies the root name and the {@code include(...)} list, and each
+ * included project's directory supplies the module. The Maven path is unchanged whenever a root
+ * POM exists, so a Maven reactor and a Gradle build of the same tree discover the same modules.
+ * A Gradle module has no POM, so its packaging is inferred from the tree (a {@code jcr_root}
+ * makes it a content package, an aggregator's own {@code include} list makes it {@code pom});
+ * anything that is only knowable from build-descriptor metadata (embeds, import ranges) stays
+ * unknown rather than being guessed.</p>
  */
 public final class ProjectDiscoveryEngine implements AutoCloseable {
 
@@ -36,6 +47,21 @@ public final class ProjectDiscoveryEngine implements AutoCloseable {
     private static final String AEM_SDK_API = "aem-sdk-api";
     private static final String UBER_JAR = "uber-jar";
     private static final String POM_FILE = "pom.xml";
+    private static final String SETTINGS_GRADLE_KTS = "settings.gradle.kts";
+    private static final String SETTINGS_GRADLE = "settings.gradle";
+    private static final String BUILD_GRADLE_KTS = "build.gradle.kts";
+    private static final String BUILD_GRADLE = "build.gradle";
+
+    private static final Pattern ROOT_PROJECT_NAME =
+            Pattern.compile("rootProject\\.name\\s*[=:]\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern INCLUDE_CALL =
+            Pattern.compile("(?m)^\\s*include\\s*(?:\\(([^)]*)\\)|\\s+([^\\n]+))");
+    private static final Pattern PROJECT_DIR_OVERRIDE = Pattern.compile(
+            "project\\s*\\(\\s*[\"']:?([^\"']+)[\"']\\s*\\)\\s*\\.projectDir\\s*=\\s*"
+                    + "(?:file|new\\s+File)\\s*\\(\\s*[\"']([^\"']+)[\"']\\s*\\)");
+    private static final Pattern QUOTED = Pattern.compile("[\"']([^\"']+)[\"']");
+    private static final Pattern BLOCK_COMMENT = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
+    private static final Pattern LINE_COMMENT = Pattern.compile("//[^\\n]*");
 
     private final ModelReader modelReader;
     private final ModuleClassifier classifier = new ModuleClassifier();
@@ -70,7 +96,9 @@ public final class ProjectDiscoveryEngine implements AutoCloseable {
         this.activeProfiles = activeProfiles == null ? List.of() : activeProfiles;
         Path rootPom = projectRoot.resolve(POM_FILE);
         if (!Files.isRegularFile(rootPom)) {
-            throw new IllegalArgumentException("No root pom.xml found under " + projectRoot);
+            // No POM: a Gradle build is the other way an AEM reactor is expressed. The Maven branch
+            // below is untouched, so a tree that has a POM keeps discovering exactly as before.
+            return discoverGradleProject(projectRoot.toAbsolutePath().normalize());
         }
 
         List<ModuleDescriptor> modules = new ArrayList<>();
@@ -97,6 +125,147 @@ public final class ProjectDiscoveryEngine implements AutoCloseable {
 
         List<CloudConfigDescriptor> cloudConfigs = cloudConfigEngine.discover(projectRoot);
         return new DiscoveryResult(List.copyOf(modules), cloudConfigs, Map.copyOf(modelsByPath));
+    }
+
+    /**
+     * Module discovery for a Gradle tree: {@code settings.gradle(.kts)} names the root project and
+     * its included projects, and each project's directory is turned into the same
+     * {@link ModuleDescriptor} a POM would produce.
+     */
+    private DiscoveryResult discoverGradleProject(Path projectRoot) {
+        Path settings = Files.isRegularFile(projectRoot.resolve(SETTINGS_GRADLE_KTS))
+                ? projectRoot.resolve(SETTINGS_GRADLE_KTS)
+                : projectRoot.resolve(SETTINGS_GRADLE);
+        if (!Files.isRegularFile(settings)) {
+            throw new IllegalArgumentException("No root " + POM_FILE + " and no " + SETTINGS_GRADLE_KTS
+                    + " (or " + SETTINGS_GRADLE + ") found under " + projectRoot
+                    + ": the analyser needs a Maven reactor or a Gradle settings file to find modules");
+        }
+
+        String settingsText;
+        try {
+            settingsText = stripComments(Files.readString(settings));
+        } catch (IOException e) {
+            throw new IllegalStateException("Unable to read " + settings + ": " + e.getMessage(), e);
+        }
+
+        String rootName = firstMatch(ROOT_PROJECT_NAME, settingsText,
+                projectRoot.getFileName() == null ? "project" : projectRoot.getFileName().toString());
+        List<String> included = includedProjects(settingsText);
+        Map<String, String> directoryOverrides = projectDirectoryOverrides(settingsText);
+
+        List<ModuleDescriptor> modules = new ArrayList<>();
+        Set<Path> seen = new HashSet<>();
+        seen.add(projectRoot);
+        modules.add(gradleDescriptor(projectRoot, rootName, null, !included.isEmpty()));
+
+        for (String projectPath : included) {
+            String key = projectPath.substring(1);
+            Path directory = projectRoot.resolve(directoryOverrides.getOrDefault(key,
+                    key.replace(':', '/'))).toAbsolutePath().normalize();
+            if (!Files.isDirectory(directory) || !seen.add(directory)) {
+                continue;
+            }
+            String artifactId = key.substring(key.lastIndexOf(':') + 1);
+            modules.add(gradleDescriptor(directory, artifactId, rootName, false));
+        }
+
+        return new DiscoveryResult(List.copyOf(modules), cloudConfigEngine.discover(projectRoot), Map.of());
+    }
+
+    /**
+     * The descriptor for one Gradle project. There is no build descriptor to read module metadata
+     * from, so the packaging is inferred from the tree: a project that includes others is an
+     * aggregator, a project with {@code src/main/content/jcr_root} is a content package, anything
+     * else is a jar. {@code pomPath} stays {@code null}, which every consumer already tolerates.
+     */
+    private ModuleDescriptor gradleDescriptor(Path directory, String artifactId, String parentArtifactId,
+                                              boolean hasModules) {
+        boolean contentPackage = Files.isDirectory(directory.resolve("src/main/content/jcr_root"));
+        String packaging = hasModules ? "pom" : contentPackage ? "content-package" : "jar";
+        String buildText = readText(directory.resolve(BUILD_GRADLE_KTS))
+                + readText(directory.resolve(BUILD_GRADLE));
+
+        List<OsgiConfigScanner.DiscoveredConfig> configs = inventory != null && !inventory.isEmpty()
+                ? osgiConfigScanner.scanModule(inventory, directory, diagnostics)
+                : osgiConfigScanner.scanModule(directory, diagnostics);
+        Set<Path> configPaths = new LinkedHashSet<>();
+        configs.forEach(config -> configPaths.add(config.absolutePath()));
+
+        boolean hasBndPlugin = Files.isRegularFile(directory.resolve("bnd.bnd"))
+                || buildText.contains("biz.aQute.bnd");
+        boolean hasFilters = Files.isRegularFile(
+                directory.resolve("src/main/content/META-INF/vault/filter.xml"));
+        boolean dependsOnAemSdk = buildText.contains(AEM_SDK_API) || buildText.contains(UBER_JAR);
+
+        ModuleClassification classification = classifier.classify(new ModuleClassifier.ClassificationInput(
+                artifactId, packaging, directory, hasModules,
+                FileVaultPluginConfig.fromPluginConfiguration(artifactId, null),
+                !configPaths.isEmpty(),
+                hasBndPlugin,
+                hasFilters,
+                dependsOnAemSdk));
+
+        return new ModuleDescriptor(
+                artifactId,
+                null,
+                packaging,
+                directory,
+                null,
+                classification,
+                parentArtifactId,
+                hasModules,
+                configPaths,
+                Set.of(),
+                bundleSymbolicNameFromBndFile(directory));
+    }
+
+    /** The {@code include(...)} arguments in a settings file, as project paths ({@code ":ui.apps"}). */
+    private static List<String> includedProjects(String settingsText) {
+        Set<String> included = new LinkedHashSet<>();
+        Matcher include = INCLUDE_CALL.matcher(settingsText);
+        while (include.find()) {
+            String arguments = include.group(1) != null ? include.group(1) : include.group(2);
+            Matcher quoted = QUOTED.matcher(arguments);
+            while (quoted.find()) {
+                String path = quoted.group(1).strip();
+                if (path.startsWith(":")) {
+                    included.add(path);
+                }
+            }
+        }
+        return List.copyOf(included);
+    }
+
+    /** {@code project(":ui.apps").projectDir = file("modules/ui.apps")} remaps an included project. */
+    private static Map<String, String> projectDirectoryOverrides(String settingsText) {
+        Map<String, String> overrides = new LinkedHashMap<>();
+        Matcher matcher = PROJECT_DIR_OVERRIDE.matcher(settingsText);
+        while (matcher.find()) {
+            overrides.put(matcher.group(1), matcher.group(2));
+        }
+        return overrides;
+    }
+
+    /** Removes comments so a commented-out {@code include} is not discovered as a module. */
+    private static String stripComments(String settingsText) {
+        return LINE_COMMENT.matcher(BLOCK_COMMENT.matcher(settingsText).replaceAll("")).replaceAll("");
+    }
+
+    private static String firstMatch(Pattern pattern, String text, String fallback) {
+        Matcher matcher = pattern.matcher(text);
+        return matcher.find() ? matcher.group(1) : fallback;
+    }
+
+    private static String readText(Path file) {
+        if (!Files.isRegularFile(file)) {
+            return "";
+        }
+        try {
+            return Files.readString(file);
+        } catch (IOException unreadable) {
+            return "";
+        }
     }
 
     private Model readModel(Path pomPath) {
