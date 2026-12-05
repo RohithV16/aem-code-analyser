@@ -221,6 +221,57 @@ class AemSec002RuleTest {
                 () -> "a constructor-injected endpoint is not request-controlled here, got " + violations);
     }
 
+    /** Reading the URL of the current request constructs a URL but opens no connection. */
+    @Test
+    void selfRequestUrlIsNotSsrf() throws Exception {
+        List<Violation> violations = evaluate("""
+                package com.example;
+                import java.net.URL;
+                class LinkBuilder {
+                    String host(javax.servlet.http.HttpServletRequest request) throws Exception {
+                        URL requestUrl = new URL(request.getRequestURL().toString());
+                        return requestUrl.getHost();
+                    }
+                }
+                """);
+
+        assertEquals(0, violations.size(),
+                () -> "the request's own URL is not request-controlled input, got " + violations);
+    }
+
+    @Test
+    void selfRequestUriIsNotSsrf() throws Exception {
+        List<Violation> violations = evaluate("""
+                package com.example;
+                import java.net.URL;
+                class LinkBuilder {
+                    String uri(javax.servlet.http.HttpServletRequest request) throws Exception {
+                        URL requestUrl = new URL(request.getRequestURI());
+                        return requestUrl.getPath();
+                    }
+                }
+                """);
+
+        assertEquals(0, violations.size(), () -> "getRequestURI is the caller's own URL, got " + violations);
+    }
+
+    /** The twin: self-URL AND a request parameter must still be reported. */
+    @Test
+    void selfRequestUrlMixedWithParameterIsStillFlagged() throws Exception {
+        List<Violation> violations = evaluate("""
+                package com.example;
+                import java.net.URL;
+                class LinkBuilder {
+                    URL target(javax.servlet.http.HttpServletRequest request) throws Exception {
+                        return new URL(request.getRequestURL().toString() + request.getParameter("query"));
+                    }
+                }
+                """);
+
+        assertEquals(1, violations.size(), () -> "a request parameter still taints the URL, got " + violations);
+        assertEquals("SSRF", violations.get(0).subtype());
+    }
+
     @Test
     void ssrfWithRequestInputInConcatenationIsFlagged() throws Exception {
         List<Violation> violations = evaluate("""

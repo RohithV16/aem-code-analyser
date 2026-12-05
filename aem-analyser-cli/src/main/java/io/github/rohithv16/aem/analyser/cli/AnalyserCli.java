@@ -518,7 +518,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
 
     /** One sentence for a phase that crashed; the trace stays behind {@code --debug}. */
     private int phaseFailed(String phase, Exception failure) {
-        stdout.println("[ERROR] The analyser failed during " + phase + ": "
+        error("The analyser failed during " + phase + ": "
                 + FailureMessage.oneLine(failure)
                 + ". This is a defect in AEM Code Analyser, not a finding in your project;"
                 + " rerun with --debug for the stack trace.");
@@ -689,7 +689,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         try {
             history = applyHistory(report);
         } catch (IOException e) {
-            stdout.println("[ERROR] Could not write the run history to " + historyDirectory + ": "
+            error("Could not write the run history to " + historyDirectory + ": "
                     + ioDetail(historyDirectory, e)
                     + ". Point --history at a writable directory.");
             debugTrace(e);
@@ -926,8 +926,14 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             }
             return report;
         }
-        io.github.rohithv16.aem.analyser.core.baseline.Baseline loaded =
-                io.github.rohithv16.aem.analyser.core.baseline.BaselineStore.load(path);
+        io.github.rohithv16.aem.analyser.core.baseline.Baseline loaded;
+        try {
+            loaded = io.github.rohithv16.aem.analyser.core.baseline.BaselineStore.load(path);
+        } catch (IOException e) {
+            // A baseline is user input, not a report to write: a stale or malformed one is a usage
+            // error (2) that names the file, never an internal failure that blames --output.
+            throw new IllegalArgumentException(FailureMessage.baseline(path, e), e);
+        }
         warnRetiredRuleIds(loaded.entries().stream()
                 .map(io.github.rohithv16.aem.analyser.core.baseline.BaselineEntry::ruleId)
                 .filter(java.util.Objects::nonNull)
@@ -1196,8 +1202,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     int printExplain(PrintWriter out, String ruleId, EffectiveConfig effective) {
         var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(ruleId);
         if (descriptor.isEmpty()) {
-            out.println("[ERROR] Unknown rule '" + ruleId + "'. Use --list-rules to see all rules.");
-            out.flush();
+            // Diagnostics belong on stderr: with `-f JSON > report.json` an [ERROR] line on stdout
+            // would make the report unparseable. Exit 2 is unchanged.
+            error("Unknown rule '" + ruleId + "'. Use --list-rules to see all rules.");
             return 2;
         }
         var rule = descriptor.get();
@@ -1208,8 +1215,19 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         if (retired) {
             out.println("  Severity:     RETIRED (was " + rule.defaultSeverity() + ")");
             out.println("  State:        " + RuleCatalog.retirementNote(rule.id()));
-            out.println("                No rule evaluator produces this id; a configuration or baseline "
-                    + "entry that names it has no effect.");
+            String replacement = RuleCatalog.replacementFor(rule.id()).orElse(null);
+            if (replacement == null) {
+                out.println("                No rule evaluator produces this id and it has no replacement; a");
+                out.println("                configuration, inline directive or baseline entry naming it has no effect.");
+            } else {
+                // The id is not inert: config and baseline entries still resolve to the replacement,
+                // which is the opposite of what #13's over-corrected sentence claimed.
+                out.println("                " + rule.id() + " is an alias for " + replacement
+                        + ": a configuration, inline");
+                out.println("                directive or baseline entry naming it still resolves to " + replacement);
+                out.println("                (enablement and suppression apply to the replacement, and a baseline");
+                out.println("                entry accepts its findings; a warning names the replacement once).");
+            }
         } else if (override != null && override.disabled()) {
             out.println("  Severity:     DISABLED (default " + rule.defaultSeverity() + ")");
             out.println("  State:        Disabled by " + (provenance == null ? "config" : provenance)

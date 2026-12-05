@@ -57,7 +57,12 @@ class AnalyserCliRetiredRulesTest {
 
         assertTrue(explain.contains("RETIRED"), explain);
         assertTrue(explain.contains("replaced by AEM-QUAL-004"), explain);
-        assertTrue(explain.contains("no effect"), "the explain output must say the id is inert: " + explain);
+        assertTrue(explain.contains("alias for AEM-QUAL-004"),
+                "the retired id is an alias, and --explain must say so: " + explain);
+        assertTrue(explain.contains("still resolves to AEM-QUAL-004"),
+                "a config or baseline entry naming the id still resolves: " + explain);
+        assertFalse(explain.contains("no effect"),
+                "the id is not inert: entries naming it apply to AEM-QUAL-004: " + explain);
     }
 
     @Test

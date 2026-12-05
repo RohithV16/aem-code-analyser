@@ -259,7 +259,7 @@ class AnalyserCliTest {
     }
 
     @Test
-    void listsAndExplainsRules() {
+    void listsAndExplainsRules() throws Exception {
         AnalyserCli cli = new AnalyserCli();
 
         StringWriter listOut = new StringWriter();
@@ -271,9 +271,10 @@ class AnalyserCliTest {
         assertTrue(explainOut.toString().contains("GhostConfigurationProperty"), explainOut.toString());
         assertTrue(explainOut.toString().contains("Remediation:"), explainOut.toString());
 
-        StringWriter unknownOut = new StringWriter();
-        assertEquals(2, cli.printExplain(new PrintWriter(unknownOut), "AEM-NOPE-999"));
-        assertTrue(unknownOut.toString().contains("Unknown rule"), unknownOut.toString());
+        CliTestSupport.Run unknown = CliTestSupport.runArgs("--explain", "AEM-NOPE-999");
+        assertEquals(2, unknown.exitCode());
+        assertEquals("", unknown.output(), "a diagnostic must not pollute the report channel");
+        assertTrue(unknown.errors().contains("Unknown rule"), unknown.errors());
     }
 
     @Test

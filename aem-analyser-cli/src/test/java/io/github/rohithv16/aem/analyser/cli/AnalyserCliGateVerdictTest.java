@@ -127,6 +127,23 @@ class AnalyserCliGateVerdictTest {
         assertTrue(verdict.render().contains("exceed --max-warnings 0"), verdict.render());
     }
 
+    /**
+     * A numeric ceiling is a gate: {@code --fail-on NONE} disables the severity gate, not the
+     * thresholds. The report-only mode must not turn a warnings ceiling into a no-op.
+     */
+    @Test
+    void reportOnlyStillHonoursMaxWarnings() {
+        AnalyserCli cli = cliWith("--fail-on", "NONE", "--max-warnings", "0");
+
+        GateVerdict verdict = cli.evaluateGate(
+                CliTestSupport.reportWith(CliTestSupport.warningViolation()));
+
+        assertEquals(GateVerdict.Status.FAILED, verdict.status(), verdict.render());
+        assertEquals(1, verdict.exitCode());
+        assertTrue(verdict.render().contains("exceed --max-warnings 0"), verdict.render());
+        assertFalse(verdict.render().contains("GATE NOT ENFORCED"), verdict.render());
+    }
+
     @Test
     void emptyReportPassesEvenInReportOnlyMode() {
         AnalyserCli cli = cliWith("--fail-on", "NONE");

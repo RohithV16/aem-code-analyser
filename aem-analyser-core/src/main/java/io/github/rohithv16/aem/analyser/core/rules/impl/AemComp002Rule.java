@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.analyser.core.rules.impl;
 
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
+import io.github.rohithv16.aem.analyser.core.model.graph.node.OSGiComponentNode;
 import io.github.rohithv16.aem.analyser.core.model.htl.CqComponentDefinition;
 import io.github.rohithv16.aem.analyser.core.model.htl.HtlResourceRef;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
@@ -34,7 +35,9 @@ import java.util.regex.Pattern;
  * {@code core/wcm/}, {@code wcm/}, {@code foundation/}) are supplied by AEM and are skipped, as is
  * any type whose first path segment has no {@code jcr_root/apps/<segment>} directory in the
  * project — a type owned by a bundle that is not part of this reactor cannot be resolved here.
- * {@code target/} copies are never scanned.</p>
+ * A type registered by a Sling servlet ({@code @SlingServlet} / {@code @SlingServletResourceTypes}
+ * or the equivalent {@code sling.servlet.resourceTypes} property) is resolvable too: servlet
+ * endpoints deliberately have no component directory. {@code target/} copies are never scanned.</p>
  */
 public final class AemComp002Rule implements RuleEvaluator {
 
@@ -46,6 +49,9 @@ public final class AemComp002Rule implements RuleEvaluator {
             "sling:resourceType\\s*=\\s*([\"'])([^\"']+)\\1");
 
     private static final Pattern APPS_MARKER = Pattern.compile("/jcr_root/apps/(.+)$");
+
+    /** Servlet property whose values name resource types the servlet resolver can serve. */
+    private static final String SERVLET_RESOURCE_TYPES_PROPERTY = "sling.servlet.resourcetypes=";
 
     @Override
     public String getRuleId() {
@@ -78,19 +84,46 @@ public final class AemComp002Rule implements RuleEvaluator {
             return violations;
         }
 
+        Set<String> servletResourceTypes = servletResourceTypes(context);
+
         for (ContentResourceType reference : contentResourceTypes(root)) {
-            if (isMissing(reference.resourceType(), componentDirs, ownPrefixes)) {
+            if (isMissing(reference.resourceType(), componentDirs, servletResourceTypes, ownPrefixes)) {
                 violations.add(violation(context, reference.file(), reference.line(), reference.column(),
                         reference.resourceType()));
             }
         }
         for (HtlResourceRef reference : context.htlResources()) {
-            if (isMissing(reference.resourceType(), componentDirs, ownPrefixes)) {
+            if (isMissing(reference.resourceType(), componentDirs, servletResourceTypes, ownPrefixes)) {
                 violations.add(violation(context, reference.filePath(), reference.line(), reference.column(),
                         reference.resourceType()));
             }
         }
         return violations;
+    }
+
+    /**
+     * Resource types a Sling servlet serves, read from the component property model. The parser
+     * folds {@code @SlingServlet} / {@code @SlingServletResourceTypes} members into the same
+     * {@code sling.servlet.resourceTypes} property bnd emits at build time.
+     */
+    private static Set<String> servletResourceTypes(RuleContext context) {
+        Set<String> types = new LinkedHashSet<>();
+        for (OSGiComponentNode component : context.components()) {
+            for (String property : component.getComponentProperties()) {
+                String lower = property.toLowerCase(java.util.Locale.ROOT);
+                if (!lower.startsWith(SERVLET_RESOURCE_TYPES_PROPERTY)) {
+                    continue;
+                }
+                String raw = property.substring(SERVLET_RESOURCE_TYPES_PROPERTY.length());
+                for (String value : raw.split("[,;]")) {
+                    String normalized = normalize(value.replace("\"", ""));
+                    if (!normalized.isEmpty()) {
+                        types.add(normalized);
+                    }
+                }
+            }
+        }
+        return types;
     }
 
     private Violation violation(RuleContext context, Path file, int line, int column, String resourceType) {
@@ -109,17 +142,9 @@ public final class AemComp002Rule implements RuleEvaluator {
                 List.of());
     }
 
-    private static boolean isMissing(String resourceType, Set<String> componentDirs, Set<String> ownPrefixes) {
-        if (resourceType == null || resourceType.isBlank()) {
-            return false;
-        }
-        String normalized = resourceType.strip();
-        while (normalized.startsWith("/")) {
-            normalized = normalized.substring(1);
-        }
-        if (normalized.startsWith("apps/")) {
-            normalized = normalized.substring("apps/".length());
-        }
+    private static boolean isMissing(String resourceType, Set<String> componentDirs,
+                                     Set<String> servletResourceTypes, Set<String> ownPrefixes) {
+        String normalized = normalize(resourceType);
         if (normalized.isEmpty() || normalized.contains("${") || normalized.contains(" ")) {
             return false;
         }
@@ -128,11 +153,29 @@ public final class AemComp002Rule implements RuleEvaluator {
                 return false;
             }
         }
+        if (servletResourceTypes.contains(normalized)) {
+            return false;
+        }
         String first = firstSegment(normalized);
         if (first == null || !ownPrefixes.contains(first)) {
             return false;
         }
         return !componentDirs.contains(normalized);
+    }
+
+    /** A literal resource type without its leading {@code /} or {@code apps/}; empty when absent. */
+    private static String normalize(String resourceType) {
+        if (resourceType == null) {
+            return "";
+        }
+        String normalized = resourceType.strip();
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        if (normalized.startsWith("apps/")) {
+            normalized = normalized.substring("apps/".length());
+        }
+        return normalized;
     }
 
     private static String firstSegment(String resourceType) {
