@@ -10,6 +10,7 @@ import io.github.rohithv16.aem.analyser.core.rules.RuleEvaluator;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Rule AEM-QUAL-003 — Whiteboard Sling Scheduler Usage (Adobe Cloud Manager AMSCORE-554).
@@ -19,6 +20,21 @@ import java.util.List;
  * single execution across dynamically scaling author/publish pod clusters.
  */
 public final class AemQual003Rule implements RuleEvaluator {
+
+    /**
+     * The only field types that identify a whiteboard Sling scheduler.
+     *
+     * <p>A name suffix is not a signal: {@code PurgeScheduler} or
+     * {@code ContentSyncReplicationResultPurgeScheduler} are ordinary project service
+     * interfaces that merely happen to end in {@code Scheduler}. The bare simple names are
+     * accepted because the parser leaves a type unqualified only when it cannot resolve it,
+     * in which case {@code Scheduler} can still only be the Sling type.
+     */
+    private static final Set<String> WHITEBOARD_SCHEDULER_TYPES = Set.of(
+            "org.apache.sling.commons.scheduler.Scheduler",
+            "org.apache.sling.commons.scheduler.ScheduleOptions",
+            "Scheduler",
+            "ScheduleOptions");
 
     @Override
     public String getRuleId() {
@@ -43,8 +59,7 @@ public final class AemQual003Rule implements RuleEvaluator {
             if (matchingDetail == null) {
                 matchingDetail = component.getDeclaredFields().stream()
                         .map(OSGiComponentNode.DeclaredField::typeName)
-                        .filter(type -> type != null && (type.endsWith("Scheduler")
-                                || type.endsWith("ScheduleOptions")))
+                        .filter(type -> type != null && WHITEBOARD_SCHEDULER_TYPES.contains(type.strip()))
                         .findFirst()
                         .map(type -> "field " + type)
                         .orElse(null);
