@@ -122,6 +122,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
+  A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown
+  field is user input the run can reject: the message names the baseline file and what is wrong with
+  it, and no longer claims "Could not write a report" or advises checking the output directory.
+
 - **AEM-QUAL-004 no longer fails the gate on project types named `Node`, `Session`, `PageManager`,
   `ResourceResolver`, `QueryBuilder`, `AssetManager` or `TagManager`.** Field types are already
   fully-qualified by the parser, so the rule now matches the exact product FQNs, excludes every type

@@ -926,8 +926,14 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             }
             return report;
         }
-        io.github.rohithv16.aem.analyser.core.baseline.Baseline loaded =
-                io.github.rohithv16.aem.analyser.core.baseline.BaselineStore.load(path);
+        io.github.rohithv16.aem.analyser.core.baseline.Baseline loaded;
+        try {
+            loaded = io.github.rohithv16.aem.analyser.core.baseline.BaselineStore.load(path);
+        } catch (IOException e) {
+            // A baseline is user input, not a report to write: a stale or malformed one is a usage
+            // error (2) that names the file, never an internal failure that blames --output.
+            throw new IllegalArgumentException(FailureMessage.baseline(path, e), e);
+        }
         warnRetiredRuleIds(loaded.entries().stream()
                 .map(io.github.rohithv16.aem.analyser.core.baseline.BaselineEntry::ruleId)
                 .filter(java.util.Objects::nonNull)

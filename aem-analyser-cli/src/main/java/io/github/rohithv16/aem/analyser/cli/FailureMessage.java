@@ -88,6 +88,38 @@ final class FailureMessage {
                 + ". Fix " + name + " and rerun.";
     }
 
+    /**
+     * One sentence for a baseline that could not be read. A baseline is user input, so this is a
+     * usage error: the schema hint from {@code BaselineStore} is kept verbatim (it names the file and
+     * the accepted version), while a JSON or shape problem is named here rather than as a report
+     * write failure.
+     */
+    static String baseline(Path file, Throwable failure) {
+        String detail = oneLine(failure);
+        if (detail.startsWith("Unsupported baseline schema version")) {
+            return detail;
+        }
+        String field = fieldOf(failure);
+        boolean knownField = "schemaVersion".equals(field) || "toolVersion".equals(field)
+                || "entries".equals(field);
+        if (field != null && !field.isBlank() && !knownField) {
+            return "Could not read the baseline " + file + ": unexpected setting '" + field
+                    + "'. A baseline holds schemaVersion, toolVersion and entries;"
+                    + " regenerate it with --update-baseline.";
+        }
+        if (detail.contains("Unrecognized token") || detail.contains("at [Source")
+                || detail.startsWith("Cannot deserialize") || detail.startsWith("Cannot construct")
+                || knownField) {
+            return "Could not read the baseline " + file + ": the JSON is malformed or does not match"
+                    + " the baseline schema (schemaVersion, toolVersion, entries)."
+                    + " Fix the file, regenerate it with --update-baseline,"
+                    + " or point --baseline at a readable baseline.";
+        }
+        return "Could not read the baseline " + file + ": " + detail
+                + ". Fix the file, regenerate it with --update-baseline,"
+                + " or point --baseline at a readable baseline.";
+    }
+
     /** Removes the prefix every layer adds, so the console never prints it twice. */
     static String stripFailurePrefixes(String message) {
         if (message == null || message.isBlank()) {
