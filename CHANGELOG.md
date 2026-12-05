@@ -111,6 +111,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **`--fail-on NONE` skips the severity gate, not the quality thresholds.** Report-only mode has
+  always failed the run on a `--min-coverage`, `--max-duplication` or `--max-warnings` breach; the
+  reference and getting-started pages now say so instead of "always exits 0", and a test pins the
+  `--fail-on NONE --max-warnings` combination.
+
 - Maven Central publishing is a separate manual workflow (`publish-central.yml`, tag + optional dry
   run) instead of part of the release: Central has a publishing quota and a permanent public record,
   so a release only tags, publishes to GitHub Packages and attaches assets.

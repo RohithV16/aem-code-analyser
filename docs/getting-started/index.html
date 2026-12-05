@@ -301,7 +301,8 @@ start target\aem-analyser\aem-analyser-report.html     # Windows</code></pre>
           <tbody>
             <tr>
               <td class="mono">0</td>
-              <td>Analysis completed and nothing tripped the gate. <code>--fail-on NONE</code> forces this.</td>
+              <td>Analysis completed and nothing tripped the gate. <code>--fail-on NONE</code> disables
+                the severity gate; the quality thresholds still apply.</td>
             </tr>
             <tr>
               <td class="mono">1</td>
@@ -325,7 +326,7 @@ start target\aem-analyser\aem-analyser-report.html     # Windows</code></pre>
       <div class="code code--shell">
         <div class="code__bar"><span class="code__label">bash</span></div>
 <pre><code>java -jar aem-analyser-cli.jar --fail-on ERROR   # fail on errors only
-java -jar aem-analyser-cli.jar --fail-on NONE    # report only, always exits 0</code></pre>
+java -jar aem-analyser-cli.jar --fail-on NONE    # report only: no severity gate, thresholds still gate</code></pre>
       </div>
     </section>
 
