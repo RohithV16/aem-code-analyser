@@ -143,11 +143,21 @@ public final class HtmlReportExporter implements ReportExporter {
     }
 
     public String generateHtml(AnalysisReport report) {
-        // Baseline-accepted findings are listed in Run Health instead of being mixed into the active
-        // list, so totals and the gate badge reflect what still needs fixing.
-        List<Violation> acceptedViolations = report.violations().stream()
-                .filter(v -> "SUPPRESSED_BY_BASELINE".equals(v.subtype()))
-                .toList();
+        // Accepted findings are listed in Run Health instead of being mixed into the active list, so
+        // totals and the gate badge reflect what still needs fixing. The model is the source of
+        // truth: a normal baseline run moves accepted findings out of violations() and into
+        // acceptedViolations(), so re-deriving the list from violations() showed zero accepted
+        // findings while the console and SARIF reported them (issue #93).
+        List<Violation> acceptedViolations = new ArrayList<>(report.acceptedViolations());
+        if (acceptedViolations.isEmpty()) {
+            // Legacy --baseline-report mode (and reports serialized before acceptedViolations()
+            // existed) keeps INFO copies tagged SUPPRESSED_BY_BASELINE in violations() instead.
+            // Only consult them when the model list is empty, so a run that has both is not
+            // double-counted.
+            acceptedViolations.addAll(report.violations().stream()
+                    .filter(v -> "SUPPRESSED_BY_BASELINE".equals(v.subtype()))
+                    .toList());
+        }
         List<Violation> activeViolations = report.violations().stream()
                 .filter(v -> !"SUPPRESSED_BY_BASELINE".equals(v.subtype()))
                 .toList();
@@ -301,7 +311,7 @@ public final class HtmlReportExporter implements ReportExporter {
         kpi(sb, "Warnings", Long.toString(warnings), warnings > 0 ? "need review" : "none", "kpi--warn");
         kpi(sb, "Info", Long.toString(infos), "advisory", "kpi--info");
         if (accepted > 0) {
-            kpi(sb, "Accepted", Integer.toString(accepted), "baselined, not counted", "kpi--muted");
+            kpi(sb, "Accepted", Integer.toString(accepted), "accepted, not counted", "kpi--muted");
         }
         kpi(sb, "Duplication", String.format(Locale.ROOT, "%.1f%%", metrics.duplicationPercent()),
                 String.format(Locale.ROOT, "%,d lines · %s",
@@ -657,19 +667,24 @@ public final class HtmlReportExporter implements ReportExporter {
         sb.append("  </div>\n");
 
         sb.append("  <div class=\"panel\">\n    <div class=\"panel__head\">\n")
-                .append("      <h2>Accepted by Baseline <span class=\"count\">").append(accepted.size())
+                .append("      <h2>Accepted findings <span class=\"count\">").append(accepted.size())
                 .append("</span></h2>\n")
-                .append("      <p class=\"panel__hint\">Frozen in <span class=\"mono\">.aem-analyser-baseline.json")
-                .append("</span> and excluded from totals and exit codes.</p>\n    </div>\n");
+                .append("      <p class=\"panel__hint\">Accepted by a baseline entry in <span class=\"mono\">")
+                .append(".aem-analyser-baseline.json</span> or by an inline ")
+                .append("<span class=\"mono\">aem-analyser-disable</span> directive; excluded from ")
+                .append("totals and exit codes.</p>\n    </div>\n");
         if (accepted.isEmpty()) {
             sb.append("    <div class=\"empty\"><span class=\"empty__mark\">·</span>")
-                    .append("<div>No findings are suppressed by a baseline.</div></div>\n");
+                    .append("<div>No findings are suppressed by a baseline or an inline directive.</div></div>\n");
         } else {
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
-                    .append("      <thead><tr><th scope=\"col\">Rule</th><th scope=\"col\">Location</th>")
+                    .append("      <thead><tr><th scope=\"col\">Origin</th><th scope=\"col\">Rule</th>")
+                    .append("<th scope=\"col\">Location</th>")
                     .append("<th scope=\"col\">Message</th></tr></thead>\n      <tbody>\n");
             for (Violation violation : accepted) {
-                sb.append("        <tr><td><a class=\"rule-code\" href=\"").append(escape(helpUriFor(violation.ruleId())))
+                sb.append("        <tr><td><span class=\"pill pill--info\">")
+                        .append(acceptanceLabel(violation)).append("</span></td>")
+                        .append("<td><a class=\"rule-code\" href=\"").append(escape(helpUriFor(violation.ruleId())))
                         .append("\" target=\"_blank\" rel=\"noopener\">").append(escape(violation.ruleId()))
                         .append("</a></td>")
                         .append("<td><span class=\"loc\">").append(escape(violation.filePath())).append(":")
@@ -864,6 +879,21 @@ public final class HtmlReportExporter implements ReportExporter {
             return "https://rules.sonarsource.com/java/rule/" + ruleId.substring("java:".length()) + "/";
         }
         return RULE_DOCS + ruleId.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * How the Run Health table names why a finding is accepted: a baseline entry, an inline
+     * {@code aem-analyser-disable-*} directive, or an imported foreign report.
+     */
+    private static String acceptanceLabel(Violation violation) {
+        return switch (violation.acceptance()) {
+            case BASELINE -> "Baseline";
+            case INLINE -> "Inline";
+            case EXTERNAL -> "Imported";
+            // A legacy SUPPRESSED_BY_BASELINE copy predates AcceptanceOrigin; never expected here,
+            // but a finding listed as accepted must not render a blank origin.
+            case NONE -> "Suppressed";
+        };
     }
 
     private long countBySeverity(List<Violation> violations, Severity severity) {

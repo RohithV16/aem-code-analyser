@@ -1,5 +1,9 @@
 package io.github.rohithv16.aem.analyser.core.export;
 
+import io.github.rohithv16.aem.analyser.core.baseline.Baseline;
+import io.github.rohithv16.aem.analyser.core.baseline.BaselineEntry;
+import io.github.rohithv16.aem.analyser.core.baseline.BaselineFilter;
+import io.github.rohithv16.aem.analyser.core.baseline.Fingerprint;
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisDiagnostic;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisReport;
@@ -10,6 +14,7 @@ import io.github.rohithv16.aem.analyser.core.model.report.GateVerdict;
 import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.StringWriter;
 import java.nio.file.Path;
@@ -285,9 +290,79 @@ class HtmlReportExporterTest {
 
         assertTrue(html.contains("Violations Explorer (1)"), "active findings drive the explorer count");
         assertTrue(html.contains("Run Health (1)"), "accepted findings are counted in Run Health");
-        assertTrue(html.contains("Accepted by Baseline"), html);
+        assertTrue(html.contains("Accepted findings"), html);
         assertTrue(html.contains("[baseline] accepted finding"), html);
         assertTrue(html.contains("ui.config/accepted.cfg.json:1"), html);
+    }
+
+    /**
+     * Issue #93: a normal baseline run (no --baseline-report) moves accepted findings to
+     * {@link AnalysisReport#acceptedViolations()}, so the dashboard must read the model instead of
+     * scanning violations() for the legacy SUPPRESSED_BY_BASELINE subtype. It previously showed
+     * "Accepted findings 0" and "No findings are suppressed by a baseline" on exactly the run where
+     * the console said "Baseline suppressed 2 accepted finding(s)".
+     */
+    @Test
+    void baselineRunCountsAcceptedFindingsFromTheModel(@TempDir Path root) {
+        Violation acceptedError = new Violation("AEM-CLOUD-001", Severity.ERROR, "HARDCODED_CLOUD_SECRET",
+                "Plaintext apiKey in config", "ui.config/a.cfg.json",
+                new TextRegion(1, 1, 1, 20), null, "Use a secret", List.of());
+        Violation acceptedWarning = new Violation("AEM-PERF-001", Severity.WARNING, "UNCLOSED_RESOURCE_RESOLVER",
+                "Unclosed ResourceResolver", "core/A.java",
+                new TextRegion(4, 1, 4, 10), null, "Wrap in try-with-resources", List.of());
+        Violation active = new Violation("AEM-DEAD-001", Severity.WARNING, "ORPHANED_CONFIGURATION",
+                "A new orphaned configuration", "ui.config/b.cfg.json",
+                new TextRegion(7, 1, 7, 10), null, null, List.of());
+        AnalysisReport report = new AnalysisReport(root, Map.of(),
+                List.of(acceptedError, acceptedWarning, active), 10);
+        Baseline baseline = new Baseline(Baseline.CURRENT_SCHEMA_VERSION, "test", List.of(
+                new BaselineEntry(Fingerprint.of(acceptedError), "AEM-CLOUD-001",
+                        "ui.config/a.cfg.json", "HARDCODED_CLOUD_SECRET"),
+                new BaselineEntry(Fingerprint.of(acceptedWarning), "AEM-PERF-001",
+                        "core/A.java", "UNCLOSED_RESOURCE_RESOLVER")));
+
+        AnalysisReport filtered = BaselineFilter.filter(report, baseline);
+        assertEquals(1, filtered.violations().size(), "only the new finding stays gate-visible");
+        assertEquals(2, filtered.acceptedViolations().size());
+
+        String html = new HtmlReportExporter().generateHtml(filtered);
+
+        assertTrue(html.contains("Accepted findings <span class=\"count\">2</span>"), html);
+        assertTrue(html.contains("<div class=\"kpi__label\">Accepted</div>\n    <div class=\"kpi__value\">2</div>"),
+                "the KPI strip must show the accepted count:\n" + html);
+        assertTrue(html.contains("Run Health (2)"), "0 diagnostics + 2 accepted findings:\n" + html);
+        assertTrue(html.contains("Violations Explorer (1)"),
+                "accepted findings must stay out of the active explorer count:\n" + html);
+        assertTrue(html.contains("pill--info\">Baseline</span>"), html);
+        assertTrue(html.contains("Plaintext apiKey in config"), html);
+        assertTrue(html.contains("Unclosed ResourceResolver"), html);
+        assertFalse(html.contains("No findings are suppressed by a baseline"), html);
+    }
+
+    /**
+     * --baseline-report keeps INFO SUPPRESSED_BY_BASELINE copies in violations() while the model
+     * list also carries the real-level copies. The dashboard must count each finding once.
+     */
+    @Test
+    void legacyBaselineReportModeDoesNotDoubleCountAcceptedFindings(@TempDir Path root) {
+        Violation accepted = new Violation("AEM-DEAD-001", Severity.ERROR, "ORPHANED_CONFIGURATION",
+                "Orphaned configuration", "ui.config/a.cfg.json",
+                new TextRegion(1, 1, 1, 10), null, null, List.of());
+        AnalysisReport report = new AnalysisReport(root, Map.of(), List.of(accepted), 10);
+        Baseline baseline = new Baseline(Baseline.CURRENT_SCHEMA_VERSION, "test", List.of(
+                new BaselineEntry(Fingerprint.of(accepted), "AEM-DEAD-001",
+                        "ui.config/a.cfg.json", "ORPHANED_CONFIGURATION")));
+
+        AnalysisReport filtered = BaselineFilter.filter(report, baseline, true);
+        assertEquals(1, filtered.violations().size(), "legacy mode keeps one INFO copy");
+        assertEquals(1, filtered.acceptedViolations().size());
+
+        String html = new HtmlReportExporter().generateHtml(filtered);
+
+        assertTrue(html.contains("Accepted findings <span class=\"count\">1</span>"), html);
+        assertTrue(html.contains("Run Health (1)"), html);
+        assertTrue(html.contains("pill--info\">Baseline</span>"), html);
+        assertFalse(html.contains("No findings are suppressed by a baseline"), html);
     }
 
     @Test
