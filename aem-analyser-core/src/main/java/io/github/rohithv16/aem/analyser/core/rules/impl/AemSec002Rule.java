@@ -49,6 +49,15 @@ public final class AemSec002Rule implements RuleEvaluator {
     /** Guards against cycles such as {@code a = b; b = a}. */
     private static final int MAX_TAINT_DEPTH = 4;
 
+    /**
+     * Accessors that return the URL the current request was made with. Reading them performs no
+     * outbound I/O: {@code new URL(request.getRequestURL().toString())} merely parses the caller's
+     * own address, so it is stripped before the request-marker scan. Accessors that return
+     * attacker-controlled data ({@code getParameter}, {@code getHeader}, ...) are untouched.
+     */
+    private static final Pattern SELF_URL_ACCESSOR = Pattern.compile(
+            "(?i)(?:[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*\\.)?getRequestUR[LI]\\s*\\(\\s*\\)");
+
     @Override
     public String getRuleId() {
         return RuleId.AEM_SEC_002.id();
@@ -265,13 +274,16 @@ public final class AemSec002Rule implements RuleEvaluator {
         if (expression == null || expression.isBlank() || depth > MAX_TAINT_DEPTH) {
             return false;
         }
-        String lower = expression.toLowerCase(Locale.ROOT);
+        // The request's own URL is not attacker input: drop those accessors before looking for
+        // request markers, so a self-URL read is not mistaken for a request-derived target.
+        String scrubbed = SELF_URL_ACCESSOR.matcher(expression).replaceAll(" ");
+        String lower = scrubbed.toLowerCase(Locale.ROOT);
         for (String marker : REQUEST_MARKERS) {
             if (lower.contains(marker)) {
                 return true;
             }
         }
-        Matcher matcher = IDENTIFIER.matcher(expression);
+        Matcher matcher = IDENTIFIER.matcher(scrubbed);
         while (matcher.find()) {
             String initializer = initializers.get(matcher.group());
             if (initializer != null && containsRequestInput(initializer, initializers, depth + 1)) {
