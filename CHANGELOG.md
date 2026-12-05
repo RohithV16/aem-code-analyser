@@ -111,6 +111,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **`--fail-on NONE` skips the severity gate, not the quality thresholds.** Report-only mode has
+  always failed the run on a `--min-coverage`, `--max-duplication` or `--max-warnings` breach; the
+  reference and getting-started pages now say so instead of "always exits 0", and a test pins the
+  `--fail-on NONE --max-warnings` combination.
+
 - Maven Central publishing is a separate manual workflow (`publish-central.yml`, tag + optional dry
   run) instead of part of the release: Central has a publishing quota and a permanent public record,
   so a release only tags, publishes to GitHub Packages and attaches assets.
@@ -121,6 +126,19 @@ All notable changes to this project are documented here. The format follows
   the landing page.
 
 ### Fixed
+
+- **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
+  A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown
+  field is user input the run can reject: the message names the baseline file and what is wrong with
+  it, and no longer claims "Could not write a report" or advises checking the output directory.
+
+- **CLI error lines go to stderr, never into a redirected report.** An unknown `--explain` id, an
+  unwritable `--history` directory and a phase crash used `println` on stdout, so
+  `aem-analyser … -f JSON > report.json` received `[ERROR]` text; stdout now carries only the report.
+
+- **`--explain` describes what a retired id does today.** AEM-QUAL-006 is shown as an alias for
+  AEM-QUAL-004 instead of claiming that a config or baseline entry naming it has no effect: both
+  still resolve to the replacement, matching `docs/compatibility/`.
 
 - **AEM-QUAL-004 no longer fails the gate on project types named `Node`, `Session`, `PageManager`,
   `ResourceResolver`, `QueryBuilder`, `AssetManager` or `TagManager`.** Field types are already

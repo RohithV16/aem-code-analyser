@@ -80,16 +80,64 @@ class AnalyserCliFailureTest {
     }
 
     @Test
+    void staleBaselineIsAUsageErrorNamingTheFile(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path baseline = project.resolve(".aem-analyser-baseline.json");
+        Files.writeString(baseline, "{\"schemaVersion\":1,\"toolVersion\":\"1.0.0\",\"entries\":[]}");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "--no-html", "--no-sonar");
+
+        assertEquals(2, run.exitCode(), text(run));
+        assertTrue(run.errors().contains("Unsupported baseline schema version 1"), text(run));
+        assertTrue(run.errors().contains(baseline.toString()), text(run));
+        assertFalse(run.errors().contains("Could not write a report"), text(run));
+        assertFalse(run.errors().contains("output directory"), text(run));
+    }
+
+    @Test
+    void malformedBaselineJsonIsAUsageErrorNamingTheFile(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path baseline = project.resolve("bad-baseline.json");
+        Files.writeString(baseline, "not json at all");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "--no-html", "--no-sonar",
+                "--baseline", baseline.toString());
+
+        assertEquals(2, run.exitCode(), text(run));
+        assertTrue(run.errors().contains("Could not read the baseline " + baseline), text(run));
+        assertTrue(run.errors().contains("malformed"), text(run));
+        assertFalse(run.errors().contains("Could not write a report"), text(run));
+        assertFalse(run.errors().contains("--output"), text(run));
+    }
+
+    @Test
+    void baselineWithAnUnknownFieldIsAUsageErrorNamingTheField(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path baseline = project.resolve("unknown-field-baseline.json");
+        Files.writeString(baseline, "{\"a\":1}");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "--no-html", "--no-sonar",
+                "--baseline", baseline.toString());
+
+        assertEquals(2, run.exitCode(), text(run));
+        assertTrue(run.errors().contains("Could not read the baseline " + baseline), text(run));
+        assertTrue(run.errors().contains("unexpected setting 'a'"), text(run));
+        assertFalse(run.errors().contains("Could not write a report"), text(run));
+    }
+
+    @Test
     void internalFailureExitsThreeWithoutStackFrames() {
         CliTestSupport.Run run = runPhase(false, () -> {
             throw new IllegalStateException("boom");
         });
 
         assertEquals(3, run.exitCode(), text(run));
-        assertTrue(text(run).contains("analyser failed during analysis"), text(run));
-        assertTrue(text(run).contains("boom"), text(run));
-        assertFalse(text(run).contains("\tat io.github"), text(run));
-        assertFalse(text(run).contains("Exception in thread"), text(run));
+        assertTrue(run.errors().contains("analyser failed during analysis"), text(run));
+        assertTrue(run.errors().contains("boom"), text(run));
+        assertFalse(run.output().contains("[ERROR]"),
+                "a phase crash is a diagnostic, not report content:\n" + run.output());
+        assertFalse(run.errors().contains("\tat io.github"), text(run));
+        assertFalse(run.errors().contains("Exception in thread"), text(run));
     }
 
     @Test
@@ -138,6 +186,8 @@ class AnalyserCliFailureTest {
         assertEquals(3, run.exitCode(), text(run));
         assertTrue(text(run).contains("run history"), text(run));
         assertTrue(text(run).contains("not a writable directory"), text(run));
+        assertTrue(run.errors().contains("[ERROR] Could not write the run history"), run.errors());
+        assertEquals("", run.output(), "the report channel must stay empty on a history failure");
         assertFalse(text(run).contains("\tat "), text(run));
     }
 
