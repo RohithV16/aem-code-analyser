@@ -56,6 +56,28 @@ class AemQual003RuleTest {
     }
 
     @Test
+    void projectServiceNamedSchedulerIsNotAWhiteboardScheduler() throws Exception {
+        List<Violation> violations = evaluate("ReportJobConsumer", """
+                package com.example;
+                import org.osgi.service.component.annotations.Component;
+                import org.osgi.service.component.annotations.Reference;
+                @Component(service = Runnable.class)
+                public class ReportJobConsumer implements Runnable {
+                    @Reference
+                    private ReportScheduler reportScheduler;
+                    public void run() { reportScheduler.purge(); }
+                }
+                interface ReportScheduler {
+                    void purge();
+                }
+                """);
+
+        assertTrue(violations.isEmpty(),
+                () -> "A project interface whose name ends in Scheduler is not a whiteboard "
+                        + "scheduler: " + violations);
+    }
+
+    @Test
     void ocdStyleSchedulerPropertyIsDetected() throws Exception {
         List<Violation> violations = evaluate("OcdScheduler", """
                 package com.example;
