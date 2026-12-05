@@ -27,6 +27,13 @@ import java.util.Set;
  */
 public final class OsgiComponentVisitor {
 
+    /** Servlet annotations that register a component with the Sling servlet resolver. */
+    private static final List<String> SERVLET_ANNOTATIONS =
+            List.of("SlingServlet", "SlingServletPaths", "SlingServletResourceTypes");
+
+    private static final List<String> SERVLET_ANNOTATION_MEMBERS =
+            List.of("paths", "resourceTypes", "selectors", "extensions", "methods", "prefix");
+
     public Optional<OSGiComponentNode> extract(TypeDeclaration<?> type,
                                                String packageName,
                                                Map<String, String> imports,
@@ -106,6 +113,7 @@ public final class OsgiComponentVisitor {
                 }
             }
         }
+        collectServletAnnotationProperties(type, componentProperties);
 
         List<OSGiComponentNode.ServiceReference> referenceDetails =
                 extractReferenceDetails(type, packageName, imports, localTypes, filePath);
@@ -154,6 +162,35 @@ public final class OsgiComponentVisitor {
                 enabled,
                 programmaticActivation,
                 referenceDetails));
+    }
+
+    /**
+     * The Sling servlet annotations are source-level registrations: bnd's annotation processing
+     * emits the same {@code sling.servlet.*} service properties that an explicit
+     * {@code @Component(property = ...)} would declare. Folding them here gives every rule one
+     * property model, so a servlet registered by {@code @SlingServlet(resourceTypes = ...)} is not
+     * invisible to AEM-COMP-002 (or to the servlet-registration rules).
+     */
+    private static void collectServletAnnotationProperties(TypeDeclaration<?> type,
+                                                           Set<String> componentProperties) {
+        Map<String, List<String>> byMember = new LinkedHashMap<>();
+        for (AnnotationExpr candidate : type.getAnnotations()) {
+            String name = candidate.getNameAsString();
+            String simpleName = name.substring(name.lastIndexOf('.') + 1);
+            if (!SERVLET_ANNOTATIONS.contains(simpleName)) {
+                continue;
+            }
+            for (String member : SERVLET_ANNOTATION_MEMBERS) {
+                for (String value : AnnotationUtils.memberValues(candidate, member)) {
+                    if (value == null || value.isBlank()) {
+                        continue;
+                    }
+                    byMember.computeIfAbsent("sling.servlet." + member, key -> new ArrayList<>())
+                            .add(value.strip());
+                }
+            }
+        }
+        byMember.forEach((key, values) -> componentProperties.add(key + "=" + String.join(",", values)));
     }
 
     /**

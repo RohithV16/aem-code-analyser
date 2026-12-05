@@ -3,16 +3,22 @@ package io.github.rohithv16.aem.analyser.core.rules;
 import io.github.rohithv16.aem.analyser.core.discovery.HtlScanner;
 import io.github.rohithv16.aem.analyser.core.graph.ReferenceGraph;
 import io.github.rohithv16.aem.analyser.core.graph.ReferenceGraphBuilder;
+import io.github.rohithv16.aem.analyser.core.model.graph.node.OSGiComponentNode;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
+import io.github.rohithv16.aem.analyser.core.parser.java.JavaSourceParser;
 import io.github.rohithv16.aem.analyser.core.rules.impl.AemComp002Rule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -102,6 +108,85 @@ class AemComp002RuleTest {
                 "Finding must point at the data-sly-resource line");
     }
 
+    /** A resource type served by a {@code @SlingServletResourceTypes} servlet is resolvable. */
+    @Test
+    void servletResourceTypesAnnotationMakesTypeResolvable() throws Exception {
+        writeComponent("acme", "components/hello");
+        writeServlet("SlingServletResourceTypes", "acme/services/api");
+        writeContent("ui.content/src/main/content/jcr_root/var/acme/api/.content.xml", """
+                <jcr:root xmlns:sling="http://sling.apache.org/jcr/sling/1.0">
+                    <endpoint sling:resourceType="acme/services/api"/>
+                </jcr:root>
+                """);
+
+        assertTrue(evaluate().isEmpty(),
+                "A type registered by a @SlingServletResourceTypes servlet needs no component directory");
+    }
+
+    /** Same for the composed {@code @SlingServlet} annotation and for the explicit property. */
+    @Test
+    void slingServletAnnotationAndPropertyMakeTypeResolvable() throws Exception {
+        writeComponent("acme", "components/hello");
+        writeServlet("SlingServlet", "acme/services/api");
+        writeJava("core/src/main/java/com/acme/core/servlets/PropertyServlet.java", """
+                package com.acme.core.servlets;
+                import javax.servlet.Servlet;
+                import org.osgi.service.component.annotations.Component;
+                @Component(service = Servlet.class,
+                        property = "sling.servlet.resourceTypes=acme/services/property")
+                public class PropertyServlet implements Servlet { }
+                """);
+        writeContent("ui.content/src/main/content/jcr_root/var/acme/api/.content.xml", """
+                <jcr:root xmlns:sling="http://sling.apache.org/jcr/sling/1.0">
+                    <a sling:resourceType="acme/services/api"/>
+                    <b sling:resourceType="acme/services/property"/>
+                </jcr:root>
+                """);
+
+        assertTrue(evaluate().isEmpty(),
+                "Annotation and property servlet registrations must both resolve their resource types");
+    }
+
+    /** The twin: a sibling type the servlet does not register must still be reported. */
+    @Test
+    void typeNotRegisteredByTheServletStillFails() throws Exception {
+        writeComponent("acme", "components/hello");
+        writeServlet("SlingServletResourceTypes", "acme/services/api");
+        writeContent("ui.content/src/main/content/jcr_root/var/acme/api/.content.xml", """
+                <jcr:root xmlns:sling="http://sling.apache.org/jcr/sling/1.0">
+                    <endpoint sling:resourceType="acme/services/api"/>
+                    <broken sling:resourceType="acme/services/not-registered"/>
+                </jcr:root>
+                """);
+
+        List<Violation> violations = evaluate();
+
+        assertEquals(1, violations.size(), () -> "Only the unregistered type is missing: " + violations);
+        assertTrue(violations.get(0).message().contains("acme/services/not-registered"),
+                () -> "The message must name the unresolved type: " + violations.get(0).message());
+    }
+
+    private void writeServlet(String annotation, String resourceType) throws Exception {
+        String imported = annotation.equals("SlingServlet")
+                ? "org.apache.sling.api.servlets.SlingServlet"
+                : "org.apache.sling.servlets.annotations." + annotation;
+        writeJava("core/src/main/java/com/acme/core/servlets/ApiServlet.java", """
+                package com.acme.core.servlets;
+                import javax.servlet.Servlet;
+                import %s;
+                import org.osgi.service.component.annotations.Component;
+                @Component(service = Servlet.class)
+                @%s(resourceTypes = "%s", methods = "GET")
+                public class ApiServlet implements Servlet { }
+                """.formatted(imported, annotation, resourceType));
+    }
+
+    private void writeJava(String relative, String content) throws Exception {
+        Path file = root.resolve(relative);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content);
+    }
+
     private void writeComponent(String prefix, String relative) throws Exception {
         Path dir = root.resolve("ui.apps/src/main/content/jcr_root/apps/" + prefix + "/" + relative);
         Files.createDirectories(dir);
@@ -125,11 +210,20 @@ class AemComp002RuleTest {
 
     private List<Violation> evaluate() {
         HtlScanner.HtlScanResult scan = new HtlScanner().scan(root);
+        Map<String, OSGiComponentNode> components = new LinkedHashMap<>();
+        try (var files = Files.walk(root)) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
+                new JavaSourceParser().parse(file).components()
+                        .forEach(component -> components.put(component.getComponentClassFqn(), component));
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
         ReferenceGraph graph = new ReferenceGraph();
         ReferenceGraphBuilder.GraphBuildResult buildResult = new ReferenceGraphBuilder.GraphBuildResult(
                 graph, Collections.emptySet(), Collections.emptySet(),
-                Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
-                Collections.emptyMap(), List.of(), List.of(), null);
+                components, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
+                List.of(), List.of(), null);
         RuleContext context = new RuleContext(graph, buildResult, Collections.emptySet(), null,
                 Collections.emptySet(), root, scan.usages(), List.of(), scan.unsafeContexts(), List.of(),
                 scan.includes(), scan.resources());
