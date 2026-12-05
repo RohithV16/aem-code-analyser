@@ -1,8 +1,9 @@
 name: Composite action smoke test
 
 # Exercises action.yml against a fixture project that trips AEM-DUP-001 (an ERROR). No secrets:
-# fail-on: ERROR must fail the job, fail-on: NONE must pass, and both must leave annotations on
-# disk. The SARIF upload is disabled here so the fixture's findings never reach the Security tab.
+# fail-on: ERROR must fail the job, fail-on: NONE must pass, both must leave annotations on disk,
+# and formats: SARIF,HTML (no GITHUB) must still publish real counts from the SARIF. The SARIF
+# upload is disabled here so the fixture's findings never reach the Security tab.
 
 on:
   push:
@@ -77,3 +78,39 @@ jobs:
           test "${ERRORS}" = "1" || { echo "::error::Report-only mode must still report the finding"; exit 1; }
           test -s "${ANNOTATIONS}" || { echo "::error::No annotation file was produced"; exit 1; }
           test -s "${SARIF}" || { echo "::error::No SARIF report was produced"; exit 1; }
+
+  counts-without-github-format:
+    name: counts survive formats without GITHUB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Regression for issue #96: the outputs used to be grepped from github-annotations.txt, so a
+      # legitimate `formats: SARIF,HTML` run published errors=0 and blamed a reporting crash.
+      - name: Run the action with formats that omit GITHUB
+        id: analyser
+        continue-on-error: true
+        uses: ./
+        with:
+          fail-on: ERROR
+          formats: SARIF,HTML
+          working-directory: .github/action-smoke/fixture
+          upload-sarif: false
+
+      - name: Assert the counts came from the SARIF, not the annotation file
+        env:
+          OUTCOME: ${{ steps.analyser.outcome }}
+          ERRORS: ${{ steps.analyser.outputs.errors }}
+          WARNINGS: ${{ steps.analyser.outputs.warnings }}
+          NOTICES: ${{ steps.analyser.outputs.notices }}
+          ANNOTATIONS: ${{ steps.analyser.outputs.annotations }}
+          SARIF: ${{ steps.analyser.outputs.sarif }}
+        run: |
+          set -euo pipefail
+          echo "outcome=${OUTCOME} errors=${ERRORS} warnings=${WARNINGS} notices=${NOTICES}"
+          test "${OUTCOME}" = "failure" || { echo "::error::Expected the AEM-DUP-001 error to fail the gate"; exit 1; }
+          test -z "${ANNOTATIONS}" || { echo "::error::GITHUB was not requested, so there must be no annotation file"; exit 1; }
+          test -s "${SARIF}" || { echo "::error::The SARIF report is the only count source in this run"; exit 1; }
+          test "${ERRORS}" = "1" || { echo "::error::Expected one ERROR from the SARIF, got '${ERRORS}'"; exit 1; }
+          test -n "${WARNINGS}" || { echo "::error::warnings must be measured, not blank"; exit 1; }
+          test -n "${NOTICES}" || { echo "::error::notices must be measured, not blank"; exit 1; }
