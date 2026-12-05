@@ -518,7 +518,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
 
     /** One sentence for a phase that crashed; the trace stays behind {@code --debug}. */
     private int phaseFailed(String phase, Exception failure) {
-        stdout.println("[ERROR] The analyser failed during " + phase + ": "
+        error("The analyser failed during " + phase + ": "
                 + FailureMessage.oneLine(failure)
                 + ". This is a defect in AEM Code Analyser, not a finding in your project;"
                 + " rerun with --debug for the stack trace.");
@@ -689,7 +689,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         try {
             history = applyHistory(report);
         } catch (IOException e) {
-            stdout.println("[ERROR] Could not write the run history to " + historyDirectory + ": "
+            error("Could not write the run history to " + historyDirectory + ": "
                     + ioDetail(historyDirectory, e)
                     + ". Point --history at a writable directory.");
             debugTrace(e);
@@ -1202,8 +1202,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     int printExplain(PrintWriter out, String ruleId, EffectiveConfig effective) {
         var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(ruleId);
         if (descriptor.isEmpty()) {
-            out.println("[ERROR] Unknown rule '" + ruleId + "'. Use --list-rules to see all rules.");
-            out.flush();
+            // Diagnostics belong on stderr: with `-f JSON > report.json` an [ERROR] line on stdout
+            // would make the report unparseable. Exit 2 is unchanged.
+            error("Unknown rule '" + ruleId + "'. Use --list-rules to see all rules.");
             return 2;
         }
         var rule = descriptor.get();

@@ -127,6 +127,10 @@ All notable changes to this project are documented here. The format follows
   field is user input the run can reject: the message names the baseline file and what is wrong with
   it, and no longer claims "Could not write a report" or advises checking the output directory.
 
+- **CLI error lines go to stderr, never into a redirected report.** An unknown `--explain` id, an
+  unwritable `--history` directory and a phase crash used `println` on stdout, so
+  `aem-analyser … -f JSON > report.json` received `[ERROR]` text; stdout now carries only the report.
+
 - **AEM-QUAL-004 no longer fails the gate on project types named `Node`, `Session`, `PageManager`,
   `ResourceResolver`, `QueryBuilder`, `AssetManager` or `TagManager`.** Field types are already
   fully-qualified by the parser, so the rule now matches the exact product FQNs, excludes every type

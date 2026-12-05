@@ -132,10 +132,12 @@ class AnalyserCliFailureTest {
         });
 
         assertEquals(3, run.exitCode(), text(run));
-        assertTrue(text(run).contains("analyser failed during analysis"), text(run));
-        assertTrue(text(run).contains("boom"), text(run));
-        assertFalse(text(run).contains("\tat io.github"), text(run));
-        assertFalse(text(run).contains("Exception in thread"), text(run));
+        assertTrue(run.errors().contains("analyser failed during analysis"), text(run));
+        assertTrue(run.errors().contains("boom"), text(run));
+        assertFalse(run.output().contains("[ERROR]"),
+                "a phase crash is a diagnostic, not report content:\n" + run.output());
+        assertFalse(run.errors().contains("\tat io.github"), text(run));
+        assertFalse(run.errors().contains("Exception in thread"), text(run));
     }
 
     @Test
@@ -184,6 +186,8 @@ class AnalyserCliFailureTest {
         assertEquals(3, run.exitCode(), text(run));
         assertTrue(text(run).contains("run history"), text(run));
         assertTrue(text(run).contains("not a writable directory"), text(run));
+        assertTrue(run.errors().contains("[ERROR] Could not write the run history"), run.errors());
+        assertEquals("", run.output(), "the report channel must stay empty on a history failure");
         assertFalse(text(run).contains("\tat "), text(run));
     }
 
