@@ -154,40 +154,82 @@ runs:
       shell: bash
       env:
         AEM_ANNOTATIONS: ${{ steps.paths.outputs.annotations }}
+        AEM_SARIF: ${{ steps.paths.outputs.sarif }}
+        AEM_OUTPUT_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}/target/aem-analyser
+        AEM_FORMATS: ${{ inputs.formats }}
         AEM_FAIL_ON: ${{ inputs.fail-on }}
         AEM_OUTCOME: ${{ steps.analyse.outcome }}
       run: |
         set -euo pipefail
-        count() {
-          if [ -s "${AEM_ANNOTATIONS:-}" ]; then
-            grep -c "^::$1" "$AEM_ANNOTATIONS" || true
-          else
-            echo 0
+        # Counts must not depend on GITHUB being in `formats`: the annotation file is written only
+        # when it was requested, so counting it alone reported 0 on a red SARIF-only run (issue #96).
+        # Prefer a format-independent report that always counts active, post-baseline findings:
+        # the neutral JSON document, then the SARIF (accepted findings are suppressed results there),
+        # then the annotation stream. A count that could not be measured stays empty, never 0.
+        errors=""
+        warnings=""
+        notices=""
+        counted_from=""
+        json_report="${AEM_OUTPUT_DIR:-}/aem-analyser-report.json"
+
+        if [ -s "$json_report" ] && command -v jq >/dev/null 2>&1; then
+          counts="$(jq -r '[(.summary.error // 0), (.summary.warning // 0), (.summary.info // 0)] | @tsv' \
+            "$json_report" 2>/dev/null || true)"
+          if [ -n "$counts" ]; then
+            IFS=$'\t' read -r errors warnings notices <<< "$counts"
+            counted_from="aem-analyser-report.json"
           fi
-        }
-        errors=$(count error)
-        warnings=$(count warning)
-        notices=$(count notice)
+        fi
+
+        if [ -z "$counted_from" ] && [ -s "${AEM_SARIF:-}" ] && command -v jq >/dev/null 2>&1; then
+          # Accepted findings stay in the SARIF as suppressed results; excluding them keeps the
+          # outputs aligned with the gate's "after the baseline" contract.
+          counts="$(jq -r '[.runs[].results[]?
+            | select((.suppressions // []) | length == 0)
+            | (.level // "warning")]
+            | group_by(.) | map({(.[0]): length}) | add // {}
+            | [.error // 0, .warning // 0, .note // 0] | @tsv' "$AEM_SARIF" 2>/dev/null || true)"
+          if [ -n "$counts" ]; then
+            IFS=$'\t' read -r errors warnings notices <<< "$counts"
+            counted_from="aem-analyser.sarif"
+          fi
+        fi
+
+        if [ -z "$counted_from" ] && [ -s "${AEM_ANNOTATIONS:-}" ]; then
+          errors=$(grep -c '^::error' "$AEM_ANNOTATIONS" || true)
+          warnings=$(grep -c '^::warning' "$AEM_ANNOTATIONS" || true)
+          notices=$(grep -c '^::notice' "$AEM_ANNOTATIONS" || true)
+          counted_from="github-annotations.txt"
+        fi
+
         {
-          echo "errors=$errors"
-          echo "warnings=$warnings"
-          echo "notices=$notices"
+          echo "errors=${errors}"
+          echo "warnings=${warnings}"
+          echo "notices=${notices}"
         } >> "$GITHUB_OUTPUT"
 
-        echo "AEM Code Analyser: ${errors} error(s), ${warnings} warning(s), ${notices} notice(s); gate fail-on=${AEM_FAIL_ON} ${AEM_OUTCOME}."
+        if [ -n "$counted_from" ]; then
+          echo "AEM Code Analyser: ${errors} error(s), ${warnings} warning(s), ${notices} notice(s) (active findings from ${counted_from}); gate fail-on=${AEM_FAIL_ON} ${AEM_OUTCOME}."
+        else
+          echo "AEM Code Analyser: finding counts are unavailable — no JSON report, SARIF or GitHub annotation file was written (formats='${AEM_FORMATS:-}'). Gate fail-on=${AEM_FAIL_ON} ${AEM_OUTCOME}."
+        fi
 
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           {
             echo "### AEM Code Analyser"
             echo
-            if [ -s "${AEM_ANNOTATIONS:-}" ]; then
+            if [ -n "$counted_from" ]; then
               echo "| Severity | Findings |"
               echo "| --- | ---: |"
               echo "| Error | ${errors} |"
               echo "| Warning | ${warnings} |"
               echo "| Notice | ${notices} |"
+              echo
+              echo "Counted from \`${counted_from}\` (active findings, after the baseline)."
             else
-              echo "No annotation report was produced — the run did not reach the reporting stage."
+              echo "Finding counts are unavailable: no JSON report, SARIF or GitHub annotation file was written, and \`formats: ${AEM_FORMATS:-}\` did not request one."
+              echo
+              echo "Reports are written before the gate decides, so if this run failed, check the **Run the AEM Code Analyser gate** step above — a missing report means the analysis itself did not finish, not that the gate rejected the findings."
             fi
             echo
             echo "Gate \`fail-on: ${AEM_FAIL_ON}\` finished **${AEM_OUTCOME}**."
