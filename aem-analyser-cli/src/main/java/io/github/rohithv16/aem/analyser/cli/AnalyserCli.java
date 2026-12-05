@@ -1215,8 +1215,19 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         if (retired) {
             out.println("  Severity:     RETIRED (was " + rule.defaultSeverity() + ")");
             out.println("  State:        " + RuleCatalog.retirementNote(rule.id()));
-            out.println("                No rule evaluator produces this id; a configuration or baseline "
-                    + "entry that names it has no effect.");
+            String replacement = RuleCatalog.replacementFor(rule.id()).orElse(null);
+            if (replacement == null) {
+                out.println("                No rule evaluator produces this id and it has no replacement; a");
+                out.println("                configuration, inline directive or baseline entry naming it has no effect.");
+            } else {
+                // The id is not inert: config and baseline entries still resolve to the replacement,
+                // which is the opposite of what #13's over-corrected sentence claimed.
+                out.println("                " + rule.id() + " is an alias for " + replacement
+                        + ": a configuration, inline");
+                out.println("                directive or baseline entry naming it still resolves to " + replacement);
+                out.println("                (enablement and suppression apply to the replacement, and a baseline");
+                out.println("                entry accepts its findings; a warning names the replacement once).");
+            }
         } else if (override != null && override.disabled()) {
             out.println("  Severity:     DISABLED (default " + rule.defaultSeverity() + ")");
             out.println("  State:        Disabled by " + (provenance == null ? "config" : provenance)

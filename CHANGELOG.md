@@ -131,6 +131,10 @@ All notable changes to this project are documented here. The format follows
   unwritable `--history` directory and a phase crash used `println` on stdout, so
   `aem-analyser … -f JSON > report.json` received `[ERROR]` text; stdout now carries only the report.
 
+- **`--explain` describes what a retired id does today.** AEM-QUAL-006 is shown as an alias for
+  AEM-QUAL-004 instead of claiming that a config or baseline entry naming it has no effect: both
+  still resolve to the replacement, matching `docs/compatibility/`.
+
 - **AEM-QUAL-004 no longer fails the gate on project types named `Node`, `Session`, `PageManager`,
   `ResourceResolver`, `QueryBuilder`, `AssetManager` or `TagManager`.** Field types are already
   fully-qualified by the parser, so the rule now matches the exact product FQNs, excludes every type
