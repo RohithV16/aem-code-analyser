@@ -146,6 +146,14 @@ All notable changes to this project are documented here. The format follows
   the project declares itself, and only falls back to a bare simple name when the type could not be
   resolved. Product-library types are still caught via their package prefix.
 
+- **AEM-QUAL-004 no longer flags a `@Reference` service held in a field.** An injected reference is a
+  container-managed, shared service instance, not per-request state — `@Reference private QueryBuilder
+  queryBuilder;` is Adobe's documented Query Builder usage and no longer fails the gate. The exemption
+  needs both facts: the field must be a declared DS reference *and* its type must be one the platform
+  registers as a service. The eight unsafe types AEM resolves from a session instead
+  (`ResourceResolver`, `Session`, `Node`, `PageManager`, `AssetManager`, `TagManager`, the servlet
+  request/response) stay flagged even when annotated, because DS cannot supply them.
+
 - The CLI exits with the command's own code, so an unknown flag is a usage error (2) instead of a
   silent 0 that reads as a passed gate; an internal crash is 2 as well, not a gate failure.
 
