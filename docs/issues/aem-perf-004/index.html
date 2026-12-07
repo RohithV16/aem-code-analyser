@@ -24,7 +24,7 @@ rule_tags: "performance, query"
         <h2>Why it matters</h2>
         <p>An unbounded query result can be enormous on a content repository that grows daily. It is the usual cause of a slow component that only shows up in production.</p>
         <h2>How to fix it</h2>
-        <p>Bound the result set with p.limit (or LIMIT in JCR-SQL2) and paginate with p.offset. Report the total separately with p.guessTotal rather than materialising every hit.</p>
+        <p>Bound the result set with Query.setLimit(n) or a LIMIT clause in JCR-SQL2, and with p.limit for Query Builder, then paginate with p.offset. Report the total separately with p.guessTotal rather than materialising every hit.</p>
         <div class="examples">
           <div class="code code--bad">
             <div class="code__bar"><span class="code__label">java · before</span></div>

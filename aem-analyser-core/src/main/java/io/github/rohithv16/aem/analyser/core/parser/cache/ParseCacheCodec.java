@@ -132,7 +132,7 @@ final class ParseCacheCodec {
     record ResourceLeakDto(int line, int column, String variableName, String callName, String kind) {
     }
 
-    record QueryTraversalDto(int line, int column, String queryString, String queryLanguage) {
+    record QueryTraversalDto(int line, int column, String queryString, String queryLanguage, boolean bounded) {
     }
 
     record SubserviceCallDto(String subserviceName, String callingClassFqn, int line, int column,
@@ -196,7 +196,7 @@ final class ParseCacheCodec {
                         .toList(),
                 result.queryTraversals().stream()
                         .map(q -> new QueryTraversalDto(q.line(), q.column(), q.queryString(),
-                                q.queryLanguage()))
+                                q.queryLanguage(), q.bounded()))
                         .toList(),
                 result.subserviceCalls().stream()
                         .map(s -> new SubserviceCallDto(s.subserviceName(), s.callingClassFqn(), s.line(),
@@ -247,7 +247,7 @@ final class ParseCacheCodec {
         List<QueryTraversalFinding> queries = new ArrayList<>();
         for (QueryTraversalDto q : dto.queryTraversals()) {
             queries.add(new QueryTraversalFinding(filePath, q.line(), q.column(), q.queryString(),
-                    q.queryLanguage()));
+                    q.queryLanguage(), q.bounded()));
         }
         List<SubserviceCall> subserviceCalls = new ArrayList<>();
         for (SubserviceCallDto s : dto.subserviceCalls()) {

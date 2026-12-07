@@ -154,6 +154,14 @@ All notable changes to this project are documented here. The format follows
   (`ResourceResolver`, `Session`, `Node`, `PageManager`, `AssetManager`, `TagManager`, the servlet
   request/response) stay flagged even when annotated, because DS cannot supply them.
 
+- **AEM-PERF-004 decides boundedness from the call site, not the query text.** A JCR 2.0 query bounded
+  with `Query.setLimit(n)` — on the query variable or chained onto `createQuery(...)` — is no longer
+  reported as unbounded, and a Query Builder query (`createQuery(PredicateGroup.create(params),
+  session)`) is now inspected for `p.limit`, including `PredicateGroup.PARAM_LIMIT` and a value folded
+  from a project constant. A params map built where the file cannot see it (a helper method, a method
+  argument) records no verdict rather than a guess, so the rule does not start flagging queries it
+  cannot inspect; a bare literal query with no limit still fires.
+
 - The CLI exits with the command's own code, so an unknown flag is a usage error (2) instead of a
   silent 0 that reads as a passed gate; an internal crash is 2 as well, not a gate failure.
 

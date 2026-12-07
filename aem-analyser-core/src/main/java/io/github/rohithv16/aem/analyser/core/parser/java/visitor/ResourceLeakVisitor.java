@@ -108,23 +108,255 @@ public final class ResourceLeakVisitor {
                 }
             }
 
-            // 4. Query risks: record EVERY literal findResources(query, lang) / createQuery(query, lang)
-            //    call site. AEM-PERF-003 (unbounded traversal) and AEM-PERF-004 (no result limit) each
-            //    apply their own predicate; filtering here made PERF-004 blind to bounded-risk queries
-            //    and forced it into a raw line scan that matched comments and log strings.
+            // 4. Query risks: record every literal findResources(query, lang) / createQuery(query, lang)
+            //    call site AND every Query Builder createQuery(PredicateGroup, Session) site. AEM-PERF-003
+            //    (unbounded traversal) and AEM-PERF-004 (no result limit) each apply their own predicate;
+            //    filtering here made PERF-004 blind to bounded-risk queries and forced it into a raw line
+            //    scan that matched comments and log strings. Boundedness is decided here, where the
+            //    surrounding statements (setLimit, params.put) are still visible.
             if (name.equals("findResources") || name.equals("createQuery")) {
-                if (!call.getArguments().isEmpty() && call.getArgument(0) instanceof StringLiteralExpr strExpr) {
-                    String query = strExpr.getValue();
-                    int line = call.getRange().map(r -> r.begin.line).orElse(1);
-                    int col = call.getRange().map(r -> r.begin.column).orElse(1);
-                    String lang = call.getArguments().size() > 1 && call.getArgument(1) instanceof StringLiteralExpr l
-                            ? l.getValue() : "JCR-SQL2";
-                    traversals.add(new QueryTraversalFinding(filePath, line, col, query, lang));
-                }
+                recordQueryCalls(call, filePath, traversals);
             }
         }
 
         return new LeakAnalysisResult(leaks, traversals);
+    }
+
+    // ── Query boundedness ───────────────────────────────────────────────────────────────────────
+    //
+    // AEM-PERF-004 asks "is this result set bounded?". The literal alone cannot answer that: the JCR
+    // 2.0 API bounds a query with Query.setLimit(n) after createQuery, and the Query Builder takes a
+    // predicate map whose p.limit is set on a different statement. Both forms are local to the method
+    // that creates the query, so the parser records the verdict while it still has the AST and the
+    // rule stays a pure predicate over the recorded facts.
+
+    /** Query Builder predicate key that bounds a result set. */
+    private static final String LIMIT_KEY = "p.limit";
+
+    private void recordQueryCalls(MethodCallExpr call, Path filePath,
+                                  List<QueryTraversalFinding> traversals) {
+        if (call.getArguments().isEmpty()) {
+            return;
+        }
+        int line = call.getRange().map(r -> r.begin.line).orElse(1);
+        int col = call.getRange().map(r -> r.begin.column).orElse(1);
+        Expression first = call.getArgument(0);
+
+        if (first instanceof StringLiteralExpr strExpr) {
+            String query = strExpr.getValue();
+            String lang = call.getArguments().size() > 1 && call.getArgument(1) instanceof StringLiteralExpr l
+                    ? l.getValue() : "JCR-SQL2";
+            boolean bounded = hasLiteralLimit(query) || hasSetLimitCall(call);
+            traversals.add(new QueryTraversalFinding(filePath, line, col, query, lang, bounded));
+            return;
+        }
+
+        // queryBuilder.createQuery(PredicateGroup.create(params), session): no literal to inspect, so
+        // the predicate map is the whole evidence. Unknown map (a helper method, a parameter) records
+        // nothing — an opaque map is not proof of an unbounded query.
+        Expression params = predicateParams(first);
+        if (params != null) {
+            Boolean bounded = paramsBounded(params, call);
+            if (bounded != null) {
+                traversals.add(new QueryTraversalFinding(filePath, line, col, "",
+                        QueryTraversalFinding.QUERY_BUILDER, bounded));
+            }
+        }
+    }
+
+    /** The {@code LIMIT} / {@code maxResults} clause the rule always recognised in the literal. */
+    private static boolean hasLiteralLimit(String query) {
+        String lower = query.toLowerCase(Locale.ROOT);
+        return lower.contains("limit") || lower.contains("maxresults");
+    }
+
+    /**
+     * {@code Query.setLimit(n)} in either documented form: chained onto the creating call
+     * ({@code createQuery(sql, lang).setLimit(50)}) or on the variable it was assigned to. Only a
+     * positive, resolvable value counts; {@code setLimit(0)} removes the limit per the JCR spec, and a
+     * value this file cannot resolve is not proof.
+     */
+    private boolean hasSetLimitCall(MethodCallExpr createQuery) {
+        Node current = createQuery;
+        while (current.getParentNode().orElse(null) instanceof MethodCallExpr parent) {
+            Node chainedFrom = current;
+            if (parent.getNameAsString().equals("setLimit") && parent.getArguments().size() == 1
+                    && parent.getScope().map(scope -> scope == chainedFrom || scope.isAncestorOf(createQuery)).orElse(false)
+                    && isPositiveLimit(parent.getArgument(0))) {
+                return true;
+            }
+            current = parent;
+        }
+        String variable = findAssignedVariableName(createQuery);
+        Node scope = findEnclosingScope(createQuery);
+        if (variable == null || scope == null) {
+            return false;
+        }
+        for (MethodCallExpr call : scope.findAll(MethodCallExpr.class)) {
+            if (call.getNameAsString().equals("setLimit") && call.getArguments().size() == 1
+                    && call.getScope().map(scopeExpr -> scopeExpr.toString().equals(variable)).orElse(false)
+                    && isPositiveLimit(call.getArgument(0))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the expression folds to an integer greater than zero. */
+    private static boolean isPositiveLimit(Expression value) {
+        Integer limit = resolveInt(value);
+        return limit != null && limit > 0;
+    }
+
+    /** Integer literal, or a {@code static final int}/{@code final int} constant naming one. */
+    private static Integer resolveInt(Expression value) {
+        Integer literal = parseInt(AnnotationUtils.expressionToString(value));
+        if (literal != null) {
+            return literal;
+        }
+        if (!(value instanceof com.github.javaparser.ast.expr.NameExpr name)) {
+            return null;
+        }
+        return value.findCompilationUnit()
+                .flatMap(cu -> cu.findAll(VariableDeclarator.class).stream()
+                        .filter(declarator -> declarator.getNameAsString().equals(name.getNameAsString()))
+                        .flatMap(declarator -> declarator.getInitializer().stream())
+                        .map(AnnotationUtils::expressionToString)
+                        .map(ResourceLeakVisitor::parseInt)
+                        .filter(java.util.Objects::nonNull)
+                        .findFirst())
+                .orElse(null);
+    }
+
+    private static Integer parseInt(String text) {
+        if (text == null) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * The predicate map of a {@code QueryBuilder.createQuery(PredicateGroup, Session)} call, or null
+     * when the first argument is not a {@code PredicateGroup}. Handles the inline
+     * {@code PredicateGroup.create(map)} form and a {@code PredicateGroup} variable initialized with it.
+     */
+    private Expression predicateParams(Expression first) {
+        if (first instanceof MethodCallExpr create && isPredicateGroupCreate(create)) {
+            return create.getArgument(0);
+        }
+        if (first instanceof com.github.javaparser.ast.expr.NameExpr name) {
+            VariableDeclarator declarator = findDeclarator(name.getNameAsString(), first);
+            if (declarator == null || !declarator.getType().asString().contains("PredicateGroup")) {
+                return null;
+            }
+            return declarator.getInitializer()
+                    .filter(init -> init instanceof MethodCallExpr create && isPredicateGroupCreate(create))
+                    .map(init -> init.asMethodCallExpr().getArgument(0))
+                    .orElse(null);
+        }
+        return null;
+    }
+
+    private static boolean isPredicateGroupCreate(MethodCallExpr call) {
+        return call.getNameAsString().equals("create")
+                && call.getArguments().size() == 1
+                && call.getScope().map(scope -> scope.toString().contains("PredicateGroup")).orElse(false);
+    }
+
+    /**
+     * Whether the Query Builder params prove a limit: a {@code p.limit} key in the map literal, or a
+     * {@code put("p.limit", …)} on the local map variable. {@code null} when the map cannot be inspected
+     * (a helper method, a field, a method parameter), which the caller treats as "unknown", not
+     * "unbounded".
+     */
+    private Boolean paramsBounded(Expression params, MethodCallExpr site) {
+        List<Expression> sources = new ArrayList<>();
+        String mapVariable = null;
+        if (params instanceof com.github.javaparser.ast.expr.NameExpr name) {
+            VariableDeclarator declarator = findDeclarator(name.getNameAsString(), site);
+            if (declarator == null) {
+                return null;
+            }
+            mapVariable = name.getNameAsString();
+            declarator.getInitializer().ifPresent(sources::add);
+        } else if (params instanceof MethodCallExpr || params instanceof com.github.javaparser.ast.expr.ObjectCreationExpr) {
+            sources.add(params);
+        } else {
+            return null;
+        }
+        Node method = findEnclosingMethod(site);
+        if (mapVariable != null && method != null) {
+            String variable = mapVariable;
+            method.findAll(MethodCallExpr.class).stream()
+                    .filter(call -> call.getNameAsString().equals("put") && call.getArguments().size() >= 2)
+                    .filter(call -> call.getScope().map(scope -> scope.toString().equals(variable)).orElse(false))
+                    .forEach(sources::add);
+        }
+        for (Expression source : sources) {
+            Boolean limit = limitSetting(source);
+            if (Boolean.TRUE.equals(limit)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether one params-map expression sets {@code p.limit}. {@code put(key, value)} and
+     * {@code Map.of(k, v, …)} are inspected; {@code p.limit = -1} is Query Builder's "no limit".
+     */
+    private static Boolean limitSetting(Expression source) {
+        if (!(source instanceof MethodCallExpr call)) {
+            return null;
+        }
+        if (call.getNameAsString().equals("put") && call.getArguments().size() >= 2) {
+            if (!isLimitKey(call.getArgument(0))) {
+                return null;
+            }
+            return !isDisabledLimit(call.getArgument(1));
+        }
+        if (call.getNameAsString().equals("of")) {
+            for (int i = 0; i + 1 < call.getArguments().size(); i += 2) {
+                if (isLimitKey(call.getArgument(i))) {
+                    return !isDisabledLimit(call.getArgument(i + 1));
+                }
+            }
+        }
+        return null;
+    }
+
+    /** {@code "p.limit"} literally, or the {@code PredicateGroup.PARAM_LIMIT} constant naming it. */
+    private static boolean isLimitKey(Expression key) {
+        String text = AnnotationUtils.expressionToString(key);
+        if (text == null) {
+            return false;
+        }
+        String folded = text.trim();
+        return folded.equals(LIMIT_KEY) || folded.endsWith("PARAM_LIMIT");
+    }
+
+    private static boolean isDisabledLimit(Expression value) {
+        String text = AnnotationUtils.expressionToString(value);
+        return text != null && text.trim().equals("-1");
+    }
+
+    /** A variable declarator with an initializer, in the enclosing method first, then the file. */
+    private VariableDeclarator findDeclarator(String name, Node context) {
+        MethodDeclaration method = findEnclosingMethod(context);
+        Node scope = method != null ? method : context.findCompilationUnit().orElse(null);
+        if (scope == null) {
+            return null;
+        }
+        for (VariableDeclarator declarator : scope.findAll(VariableDeclarator.class)) {
+            if (declarator.getNameAsString().equals(name) && declarator.getInitializer().isPresent()) {
+                return declarator;
+            }
+        }
+        return null;
     }
 
     private boolean isInsideTryWithResources(Node node) {
@@ -206,7 +438,7 @@ public final class ResourceLeakVisitor {
                 .anyMatch(variable -> variable.getNameAsString().equals(scope)); // field/outer scope
     }
 
-    private MethodDeclaration findEnclosingMethod(MethodCallExpr call) {
+    private MethodDeclaration findEnclosingMethod(Node call) {
         Node current = call.getParentNode().orElse(null);
         while (current != null) {
             if (current instanceof MethodDeclaration method) {

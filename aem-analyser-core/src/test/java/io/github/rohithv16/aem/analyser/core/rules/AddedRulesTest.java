@@ -121,7 +121,7 @@ class AddedRulesTest {
                 Collections.emptySet(), null, Collections.emptySet(), file, new SourceLocation(file, 1, 1));
         RuleContext context = context(Map.of(), Map.of(), Map.of(node.getFqn(), node),
                 List.of(new io.github.rohithv16.aem.analyser.core.model.perf.QueryTraversalFinding(
-                        file, 5, 21, "select * from nt:base", "JCR-SQL2")));
+                        file, 5, 21, "select * from nt:base", "JCR-SQL2", false)));
 
         assertEquals(1, new AemSec002Rule().evaluate(context).size());
         assertEquals(1, new AemPerf004Rule().evaluate(context).size());

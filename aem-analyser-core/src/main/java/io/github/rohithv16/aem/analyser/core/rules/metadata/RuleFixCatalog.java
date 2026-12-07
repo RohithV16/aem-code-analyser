@@ -568,9 +568,9 @@ public final class RuleFixCatalog {
                     An unbounded query result can be enormous on a content repository that grows daily. It \
                     is the usual cause of a slow component that only shows up in production.""",
                     """
-                    Bound the result set with {@code p.limit} (or {@code LIMIT} in JCR-SQL2) and paginate \
-                    with {@code p.offset}. Report the total separately with {@code p.guessTotal} rather than \
-                    materialising every hit.""",
+                    Bound the result set with {@code Query.setLimit(n)} or a {@code LIMIT} clause in JCR-SQL2, and \
+                    with {@code p.limit} for Query Builder, then paginate with {@code p.offset}. Report the total \
+                    separately with {@code p.guessTotal} rather than materialising every hit.""",
                     "java", """
                     Map<String, String> params = Map.of(
                             "path", "/content/acme",
