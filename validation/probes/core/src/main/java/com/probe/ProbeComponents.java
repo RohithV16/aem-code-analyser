@@ -33,7 +33,7 @@ class ResolverFieldProbe implements Runnable {
 
 @Component(service = Runnable.class)
 class PageManagerFieldProbe implements Runnable {
-    @Reference private PageManager pageManager;
+    private PageManager pageManager;
     public void run() { }
 }
 

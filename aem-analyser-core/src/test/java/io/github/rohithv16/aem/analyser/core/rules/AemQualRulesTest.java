@@ -160,6 +160,52 @@ class AemQualRulesTest {
     }
 
     @Test
+    void testAemQual004_injectedServiceFieldIsIgnored() {
+        OSGiComponentNode.DeclaredField field = new OSGiComponentNode.DeclaredField(
+                "queryBuilder", "com.day.cq.search.QueryBuilder",
+                new SourceLocation(root.resolve("SearchServlet.java"), 28, 5), false
+        );
+
+        // @Reference QueryBuilder is Adobe's documented Query Builder usage: the container owns the
+        // stateless service, the component only calls it.
+        List<Violation> violations = new AemQual004Rule().evaluate(qual004Context(field,
+                Map.of("queryBuilder", "com.day.cq.search.QueryBuilder"), Map.of()));
+
+        assertEquals(0, violations.size());
+    }
+
+    @Test
+    void testAemQual004_injectedSessionDerivedFieldStillFires() {
+        OSGiComponentNode.DeclaredField field = new OSGiComponentNode.DeclaredField(
+                "resolver", "org.apache.sling.api.resource.ResourceResolver",
+                new SourceLocation(root.resolve("LeakyServlet.java"), 30, 5), false
+        );
+
+        // Clean twin of the QueryBuilder case: AEM resolves a ResourceResolver from the session, it is
+        // never an injected service, so @Reference on it is not evidence of container-managed state.
+        List<Violation> violations = new AemQual004Rule().evaluate(qual004Context(field,
+                Map.of("resolver", "org.apache.sling.api.resource.ResourceResolver"), Map.of()));
+
+        assertEquals(1, violations.size());
+        assertEquals("UNSAFE_COMPONENT_STATE", violations.get(0).subtype());
+        assertTrue(violations.get(0).message().contains("resolver"));
+    }
+
+    @Test
+    void testAemQual004_plainQueryBuilderFieldStillFires() {
+        OSGiComponentNode.DeclaredField field = new OSGiComponentNode.DeclaredField(
+                "builder", "com.day.cq.search.QueryBuilder",
+                new SourceLocation(root.resolve("SearchServlet.java"), 31, 5), false
+        );
+
+        // Not injected: the exemption is the @Reference, not the type name.
+        List<Violation> violations = new AemQual004Rule().evaluate(qual004Context(field, Map.of()));
+
+        assertEquals(1, violations.size());
+        assertTrue(violations.get(0).message().contains("builder"));
+    }
+
+    @Test
     void testAemQual004_unresolvedBareUnsafeNameStillFires() {
         OSGiComponentNode.DeclaredField field = new OSGiComponentNode.DeclaredField(
                 "root", "Node",
@@ -175,6 +221,12 @@ class AemQualRulesTest {
 
     private RuleContext qual004Context(OSGiComponentNode.DeclaredField field,
                                        Map<String, JavaClassNode> projectClasses) {
+        return qual004Context(field, Map.of(), projectClasses);
+    }
+
+    private RuleContext qual004Context(OSGiComponentNode.DeclaredField field,
+                                       Map<String, String> references,
+                                       Map<String, JavaClassNode> projectClasses) {
         OSGiComponentNode component = new OSGiComponentNode(
                 "com.example.LeakyServlet", "com.example.LeakyServlet", JavaClassNode.Kind.CLASS,
                 Collections.emptySet(), "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
@@ -182,7 +234,7 @@ class AemQualRulesTest {
                 new SourceLocation(root.resolve("LeakyServlet.java"), 10, 1),
                 List.of(), OSGiComponentNode.ConfigurationPolicy.OPTIONAL,
                 false, false, Set.of("javax.servlet.Servlet"),
-                Map.of(), null, Set.of("sling.servlet.resourceTypes=my/app/component"),
+                references, null, Set.of("sling.servlet.resourceTypes=my/app/component"),
                 List.of(field)
         );
 

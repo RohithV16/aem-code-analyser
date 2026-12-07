@@ -1094,7 +1094,7 @@ WHERE ISDESCENDANTNODE(s, &#39;/content/acme&#39;) AND [sling:resourceType] = &#
         <p class="rule-card__siblings">Same family: <a href="aem-perf-001/" title="UnclosedResourceResolver">AEM-PERF-001</a> <a href="aem-perf-002/" title="UnclosedJcrSession">AEM-PERF-002</a> · <a href="#family-perf">all rules in this family</a></p>
       </article>
 
-      <article class="rule-card" id="aem-perf-004" data-family="PERF" data-search="aem-perf-004 unboundedquery jcr/oak query has no limit and may scan an unbounded result set. performance query warning add a result limit (p.limit / query limit) to bound the query. an unbounded query result can be enormous on a content repository that grows daily. it is the usual cause of a slow component that only shows up in production. bound the result set with p.limit (or limit in jcr-sql2) and paginate with p.offset. report the total separately with p.guesstotal rather than materialising every hit.">
+      <article class="rule-card" id="aem-perf-004" data-family="PERF" data-search="aem-perf-004 unboundedquery jcr/oak query has no limit and may scan an unbounded result set. performance query warning bound the result set with query.setlimit(n), a query limit clause, or p.limit in the query builder params. an unbounded query result can be enormous on a content repository that grows daily. it is the usual cause of a slow component that only shows up in production. bound the result set with query.setlimit(n) or a limit clause in jcr-sql2, and with p.limit for query builder, then paginate with p.offset. report the total separately with p.guesstotal rather than materialising every hit.">
         <header class="rule-card__head">
           <h3 class="rule-card__title"><a class="rule-card__permalink" href="aem-perf-004/" aria-label="Open the AEM-PERF-004 reference page"><span class="rule-card__id">AEM-PERF-004</span></a><a class="rule-card__anchor" href="#aem-perf-004" aria-label="Link to AEM-PERF-004">#</a><span class="rule-card__name">UnboundedQuery</span></h3>
           <span class="pill pill--warning">WARNING</span>
@@ -1107,7 +1107,7 @@ WHERE ISDESCENDANTNODE(s, &#39;/content/acme&#39;) AND [sling:resourceType] = &#
         <h4>Why it matters</h4>
         <p>An unbounded query result can be enormous on a content repository that grows daily. It is the usual cause of a slow component that only shows up in production.</p>
         <h4>How to fix it</h4>
-        <p>Bound the result set with p.limit (or LIMIT in JCR-SQL2) and paginate with p.offset. Report the total separately with p.guessTotal rather than materialising every hit.</p>
+        <p>Bound the result set with Query.setLimit(n) or a LIMIT clause in JCR-SQL2, and with p.limit for Query Builder, then paginate with p.offset. Report the total separately with p.guessTotal rather than materialising every hit.</p>
         <div class="examples">
           <div class="code code--bad">
             <div class="code__bar"><span class="code__label">java · before</span></div>

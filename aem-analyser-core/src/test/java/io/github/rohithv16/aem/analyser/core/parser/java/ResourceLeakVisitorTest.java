@@ -149,4 +149,170 @@ class ResourceLeakVisitorTest {
 
         assertTrue(result.leakFindings().isEmpty(), "Factory method returning resolver directly should not be flagged as leak");
     }
+
+    @Test
+    void testQueryWithoutLimitIsRecordedAsUnbounded() {
+        String code = """
+                package com.example;
+                public class QueryService {
+                    public void search(javax.jcr.query.QueryManager qm) throws Exception {
+                        javax.jcr.query.Query q = qm.createQuery("select * from [cq:Page]", "JCR-SQL2");
+                        q.execute();
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("QueryService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertFalse(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testSetLimitOnQueryVariableIsRecordedAsBounded() {
+        String code = """
+                package com.example;
+                public class QueryService {
+                    public void search(javax.jcr.query.QueryManager qm) throws Exception {
+                        javax.jcr.query.Query q = qm.createQuery(
+                                "select * from [cq:Page]", "JCR-SQL2");
+                        q.setLimit(50);
+                        q.execute();
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("QueryService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertTrue(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testChainedSetLimitIsRecordedAsBounded() {
+        String code = """
+                package com.example;
+                public class QueryService {
+                    public void search(javax.jcr.query.QueryManager qm) throws Exception {
+                        qm.createQuery("select * from [cq:Page]", "JCR-SQL2").setLimit(25).execute();
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("QueryService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertTrue(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testSetLimitZeroIsNotABound() {
+        String code = """
+                package com.example;
+                public class QueryService {
+                    public void search(javax.jcr.query.QueryManager qm) throws Exception {
+                        javax.jcr.query.Query q = qm.createQuery("select * from [cq:Page]", "JCR-SQL2");
+                        q.setLimit(0);
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("QueryService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertFalse(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testQueryBuilderWithoutPredicateLimitIsRecordedAsUnbounded() {
+        String code = """
+                package com.example;
+                import java.util.HashMap;
+                import java.util.Map;
+                import com.day.cq.search.PredicateGroup;
+                public class BuilderService {
+                    QueryBuilder queryBuilder;
+                    public void search(javax.jcr.Session session) {
+                        Map<String, String> params = new HashMap<>();
+                        params.put("path", "/content/acme");
+                        params.put("type", "cq:Page");
+                        queryBuilder.createQuery(PredicateGroup.create(params), session);
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("BuilderService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertTrue(result.traversalFindings().get(0).isQueryBuilder());
+        assertFalse(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testQueryBuilderWithPredicateLimitIsRecordedAsBounded() {
+        String code = """
+                package com.example;
+                import java.util.HashMap;
+                import java.util.Map;
+                import com.day.cq.search.PredicateGroup;
+                public class BuilderService {
+                    private static final String PAGE_SIZE = "25";
+                    QueryBuilder queryBuilder;
+                    public void search(javax.jcr.Session session) {
+                        Map<String, String> params = new HashMap<>();
+                        params.put("path", "/content/acme");
+                        params.put("p.limit", PAGE_SIZE);
+                        queryBuilder.createQuery(PredicateGroup.create(params), session);
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("BuilderService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertTrue(result.traversalFindings().get(0).isQueryBuilder());
+        assertTrue(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testQueryBuilderWithInlineMapLimitIsRecordedAsBounded() {
+        String code = """
+                package com.example;
+                import java.util.Map;
+                import com.day.cq.search.PredicateGroup;
+                public class BuilderService {
+                    QueryBuilder queryBuilder;
+                    public void search(javax.jcr.Session session) {
+                        queryBuilder.createQuery(PredicateGroup.create(Map.of(
+                                "path", "/content/acme",
+                                "p.limit", "20")), session);
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("BuilderService.java"));
+
+        assertEquals(1, result.traversalFindings().size());
+        assertTrue(result.traversalFindings().get(0).bounded());
+    }
+
+    @Test
+    void testQueryBuilderWithOpaqueParamsIsNotRecorded() {
+        String code = """
+                package com.example;
+                import java.util.Map;
+                import com.day.cq.search.PredicateGroup;
+                public class BuilderService {
+                    QueryBuilder queryBuilder;
+                    public void search(javax.jcr.Session session, Map<String, String> params) {
+                        queryBuilder.createQuery(PredicateGroup.create(params), session);
+                    }
+                }
+                """;
+        CompilationUnit cu = parser.parse(code).getResult().orElseThrow();
+        var result = visitor.analyze(cu, Path.of("BuilderService.java"));
+
+        // Built by the caller: nothing in this file proves either verdict, so no claim is made.
+        assertTrue(result.traversalFindings().isEmpty());
+    }
 }

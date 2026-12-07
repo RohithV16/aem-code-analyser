@@ -18,10 +18,17 @@ import java.util.Set;
 /**
  * Rule AEM-QUAL-004 — Unsafe Mutable State in OSGi Component (Cloud Manager CQBP-ThreadSafety / WTTech AEM-3).
  *
- * <p>Flags OSGi {@code @Component} or servlet classes that store non-thread-safe or session-bound
- * instances (such as {@code ResourceResolver}, {@code Session}, {@code PageManager}, {@code AssetManager},
- * {@code Node}, {@code QueryBuilder}) in class fields. OSGi components are singletons by default;
- * storing request or session context in fields causes race conditions, data leaks, and memory exhaustion.
+ * <p>Flags OSGi {@code @Component} or servlet classes that own per-request or per-session state in class
+ * fields (such as {@code ResourceResolver}, {@code Session}, {@code PageManager}, {@code AssetManager},
+ * {@code Node}). OSGi components are singletons by default; storing request or session context in fields
+ * causes race conditions, data leaks, and memory exhaustion.
+ *
+ * <p>A field that is a Declarative Services reference ({@code @Reference}) is <em>not</em> such state:
+ * DS hands the component a shared service instance whose lifecycle the container owns, and the component
+ * never closes or mutates it. Adobe documents exactly that for {@code QueryBuilder}
+ * ({@code @Reference private QueryBuilder builder;}). The exemption is therefore decided from the field's
+ * injection and from whether the platform ever registers its type as a service — not from a type name:
+ * see {@link #SESSION_DERIVED_FQNS}.
  *
  * <p>Field types reach this rule already resolved to fully-qualified names ({@code OsgiComponentVisitor} →
  * {@code AnnotationUtils.resolveTypeName}). Matching therefore uses exact FQNs plus a product-package
@@ -59,6 +66,39 @@ public final class AemQual004Rule implements RuleEvaluator {
             "SlingHttpServletResponse"
     );
 
+    /**
+     * The subset of the unsafe types that AEM hands out from a {@code ResourceResolver} or
+     * {@code Session} — {@code adaptTo(...)}, {@code resolver.getResource(...).adaptTo(PageManager.class)},
+     * {@code getTagManager()}, {@code login(...)} — instead of registering them as OSGi services. DS can
+     * never supply one of these, so {@code @Reference} on such a field is not evidence of a
+     * container-managed instance: the component still ends up owning per-request or per-session state.
+     * Only the remaining unsafe type ({@code com.day.cq.search.QueryBuilder}) is a genuine service
+     * interface, which is why an injected reference to it is safe and an injected reference to these is
+     * not.
+     */
+    private static final Set<String> SESSION_DERIVED_FQNS = Set.of(
+            "org.apache.sling.api.resource.ResourceResolver",
+            "javax.jcr.Session",
+            "com.day.cq.wcm.api.PageManager",
+            "com.day.cq.dam.api.AssetManager",
+            "javax.jcr.Node",
+            "com.day.cq.tagging.TagManager",
+            "org.apache.sling.api.SlingHttpServletRequest",
+            "org.apache.sling.api.SlingHttpServletResponse"
+    );
+
+    /** Simple names of {@link #SESSION_DERIVED_FQNS}, for unresolved types. */
+    private static final Set<String> SESSION_DERIVED_NAMES = Set.of(
+            "ResourceResolver",
+            "Session",
+            "PageManager",
+            "AssetManager",
+            "Node",
+            "TagManager",
+            "SlingHttpServletRequest",
+            "SlingHttpServletResponse"
+    );
+
     /** Packages owned by Adobe/the platform; a type here is a product type rather than project code. */
     private static final List<String> PRODUCT_PACKAGE_PREFIXES = List.of(
             "com.adobe.cq.",
@@ -78,28 +118,54 @@ public final class AemQual004Rule implements RuleEvaluator {
         List<Violation> violations = new ArrayList<>();
         Set<String> projectTypes = projectTypes(context);
         for (OSGiComponentNode component : context.components()) {
+            Map<String, String> references = component.getReferences();
             for (OSGiComponentNode.DeclaredField field : component.getDeclaredFields()) {
-                if (isUnsafeType(field.typeName(), projectTypes)) {
-                    String relPath = relativePath(context, component.getFilePath());
-                    int line = field.location() != null ? field.location().line() :
-                            (component.getSourceLocation() != null ? component.getSourceLocation().line() : 1);
-
-                    violations.add(new Violation(
-                            RuleId.AEM_QUAL_004.id(),
-                            RuleId.AEM_QUAL_004.defaultLevel(),
-                            "UNSAFE_COMPONENT_STATE",
-                            String.format("OSGi component '%s' declares non-thread-safe field '%s' of type '%s'. OSGi components are singletons; storing session or request objects as fields causes race conditions and memory leaks.",
-                                    component.getComponentClassFqn(), field.name(), field.typeName()),
-                            relPath,
-                            new TextRegion(line, 1, line, 1),
-                            field.name(),
-                            String.format("Obtain '%s' as a local variable within method execution (e.g. via request.getResourceResolver() or try-with-resources) and do not store it as a class field.", field.typeName()),
-                            List.of()
-                    ));
+                if (!isUnsafeType(field.typeName(), projectTypes)
+                        || isInjectedService(field, references)) {
+                    continue;
                 }
+                String relPath = relativePath(context, component.getFilePath());
+                int line = field.location() != null ? field.location().line() :
+                        (component.getSourceLocation() != null ? component.getSourceLocation().line() : 1);
+
+                violations.add(new Violation(
+                        RuleId.AEM_QUAL_004.id(),
+                        RuleId.AEM_QUAL_004.defaultLevel(),
+                        "UNSAFE_COMPONENT_STATE",
+                        String.format("OSGi component '%s' declares non-thread-safe field '%s' of type '%s'. OSGi components are singletons; storing session or request objects as fields causes race conditions and memory leaks.",
+                                component.getComponentClassFqn(), field.name(), field.typeName()),
+                        relPath,
+                        new TextRegion(line, 1, line, 1),
+                        field.name(),
+                        String.format("Obtain '%s' as a local variable within method execution (e.g. via request.getResourceResolver() or try-with-resources) and do not store it as a class field.", field.typeName()),
+                        List.of()
+                ));
             }
         }
         return violations;
+    }
+
+    /**
+     * True when the field is a Declarative Services reference to a service the platform actually
+     * registers. The container then owns the instance, the component only calls it, and holding the
+     * reference is the documented pattern ({@code @Reference private QueryBuilder builder;}). A field
+     * that merely carries {@code @Reference} on a session-resolved type is still shared request state —
+     * see {@link #SESSION_DERIVED_FQNS} — so the exemption needs both facts, never the type name alone.
+     */
+    private static boolean isInjectedService(OSGiComponentNode.DeclaredField field,
+                                             Map<String, String> references) {
+        return references != null
+                && references.containsKey(field.name())
+                && !isSessionDerived(field.typeName());
+    }
+
+    /** Whether the type is one AEM resolves from a session rather than registering as a service. */
+    private static boolean isSessionDerived(String typeName) {
+        if (typeName == null) {
+            return false;
+        }
+        return SESSION_DERIVED_FQNS.contains(typeName)
+                || SESSION_DERIVED_NAMES.contains(simpleName(typeName));
     }
 
     private boolean isUnsafeType(String typeName, Set<String> projectTypes) {

@@ -22,6 +22,18 @@ class RedirectProbe implements Runnable {
     }
 }
 
+/**
+ * Clean twin of the ResolverFieldProbe positive: QueryBuilder is a stateless OSGi service and
+ * {@code @Reference} is the documented way to keep it, so a field holding it is not mutable state.
+ */
+@Component(service = Runnable.class)
+class QueryBuilderProbe implements Runnable {
+    @org.osgi.service.component.annotations.Reference
+    private com.day.cq.search.QueryBuilder queryBuilder;
+
+    public void run() { }
+}
+
 class DuplicateOne {
     public int compute(int input) {
         int total = 0;

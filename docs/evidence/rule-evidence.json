@@ -352,7 +352,7 @@
       "positiveProbe": "core/src/main/java/com/probe/ProbeComponents.java",
       "positiveLine": 76,
       "positiveSubtype": "UNBOUNDED_QUERY",
-      "negativeProbe": "core/src/main/java/com/probe/ProbeComponents.java"
+      "negativeProbe": "core/src/main/java/com/probe/ProbeQueries.java"
     },
     {
       "id": "AEM-QUAL-001",

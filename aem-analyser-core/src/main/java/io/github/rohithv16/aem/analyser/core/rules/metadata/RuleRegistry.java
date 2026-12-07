@@ -228,7 +228,7 @@ public final class RuleRegistry {
             case AEM_QUAL_006 -> "Do not store request-scoped resolvers or sessions in component fields; obtain them per request and close them.";
             case AEM_DEAD_005 -> "Reference the category from an HTL/JSP template or another clientlib, or delete the clientlib.";
             case AEM_SEC_002 -> "Validate redirects and outbound URLs against an allowlist; never pass request parameters directly.";
-            case AEM_PERF_004 -> "Add a result limit (p.limit / query LIMIT) to bound the query.";
+            case AEM_PERF_004 -> "Bound the result set with Query.setLimit(n), a query LIMIT clause, or p.limit in the Query Builder params.";
             case AEM_SEC_001 -> "Remove context='unsafe' and use a properly escaped context.";
             case AEM_COMP_002 -> "Point the reference at an existing component under the project's /apps prefix, or restore the component that was renamed or moved.";
             case AEM_QUAL_008 -> "Register a @Component service implementation for the target type, or mark the @Reference optional if activation must not depend on it.";

@@ -383,7 +383,7 @@
         "subtype": "UNBOUNDED_QUERY"
       },
       "negativeProbe": {
-        "path": "core/src/main/java/com/probe/ProbeComponents.java"
+        "path": "core/src/main/java/com/probe/ProbeQueries.java"
       }
     },
     {
