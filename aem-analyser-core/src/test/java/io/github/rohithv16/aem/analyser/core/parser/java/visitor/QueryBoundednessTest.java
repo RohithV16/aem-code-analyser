@@ -158,4 +158,80 @@ class QueryBoundednessTest {
         assertTrue(findings.isEmpty(),
                 () -> "An unfoldeable string is not proof of any query text: " + findings);
     }
+
+    // ── #103: a params map built by a helper is unreadable, not unbounded ────────────────────────
+
+    @Test
+    void paramsMapBuiltByAHelperMethodIsNotRecorded() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    private com.day.cq.search.QueryBuilder builder;
+                    void run(javax.jcr.Session session) {
+                        Map<String, String> params = buildParams();
+                        builder.createQuery(PredicateGroup.create(params), session).getResult();
+                    }
+                    private Map<String, String> buildParams() {
+                        Map<String, String> params = new HashMap<>();
+                        params.put("path", "/content/acme");
+                        params.put("p.limit", "50");
+                        return params;
+                    }
+                }
+                """);
+
+        assertTrue(findings.isEmpty(),
+                () -> "A map this file cannot read proves neither bounded nor unbounded: " + findings);
+    }
+
+    @Test
+    void paramsMapBuiltInlineWithoutLimitIsRecordedAsUnbounded() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    private com.day.cq.search.QueryBuilder builder;
+                    void run(javax.jcr.Session session) {
+                        Map<String, String> params = new HashMap<>();
+                        params.put("path", "/content/acme");
+                        builder.createQuery(PredicateGroup.create(params), session).getResult();
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size(), () -> "The whole map was read and sets no p.limit: " + findings);
+        assertTrue(findings.get(0).isQueryBuilder());
+        assertFalse(findings.get(0).bounded());
+    }
+
+    @Test
+    void inlineMapLiteralWithLimitIsNotRecordedAsUnbounded() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    private com.day.cq.search.QueryBuilder builder;
+                    void run(javax.jcr.Session session) {
+                        builder.createQuery(PredicateGroup.create(Map.of(
+                                "path", "/content/acme", "p.limit", "20")), session).getResult();
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size());
+        assertTrue(findings.get(0).bounded());
+    }
+
+    @Test
+    void localMapWithExtraPutsAndNoLimitIsUnbounded() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    private com.day.cq.search.QueryBuilder builder;
+                    void run(javax.jcr.Session session) {
+                        Map<String, String> params = new HashMap<>();
+                        params.put("path", "/content/acme");
+                        params.put("type", "cq:Page");
+                        builder.createQuery(PredicateGroup.create(params), session).getResult();
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size());
+        assertFalse(findings.get(0).bounded());
+    }
 }

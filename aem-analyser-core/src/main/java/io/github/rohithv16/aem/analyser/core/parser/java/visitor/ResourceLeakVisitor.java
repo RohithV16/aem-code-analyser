@@ -408,9 +408,14 @@ public final class ResourceLeakVisitor {
 
     /**
      * Whether the Query Builder params prove a limit: a {@code p.limit} key in the map literal, or a
-     * {@code put("p.limit", …)} on the local map variable. {@code null} when the map cannot be inspected
-     * (a helper method, a field, a method parameter), which the caller treats as "unknown", not
-     * "unbounded".
+     * {@code put("p.limit", …)} on the local map variable.
+     *
+     * @return {@code TRUE} when a {@code p.limit} with an enabling value was read; {@code FALSE} when
+     *         every part of the map was read and none set one; {@code null} when part of the map is
+     *         opaque here (built by a helper method, a method parameter, a field this file cannot
+     *         see), which the caller records as "unknown" rather than as a verdict. Reading a
+     *         {@code new HashMap<>()} plus every {@code put} on it reads the whole map; a call to a
+     *         method that returns one does not, so "no p.limit found" there is not evidence.
      */
     private Boolean paramsBounded(Expression params, MethodCallExpr site) {
         List<Expression> sources = new ArrayList<>();
@@ -427,6 +432,9 @@ public final class ResourceLeakVisitor {
         } else {
             return null;
         }
+        if (sources.isEmpty()) {
+            return null; // declared without an initializer: nothing in this file says what it holds
+        }
         Node method = findEnclosingMethod(site);
         if (mapVariable != null && method != null) {
             String variable = mapVariable;
@@ -435,26 +443,36 @@ public final class ResourceLeakVisitor {
                     .filter(call -> call.getScope().map(scope -> scope.toString().equals(variable)).orElse(false))
                     .forEach(sources::add);
         }
+        boolean readWholeMap = true;
         for (Expression source : sources) {
             Boolean limit = limitSetting(source);
             if (Boolean.TRUE.equals(limit)) {
                 return true;
             }
+            if (limit == null) {
+                readWholeMap = false;
+            }
         }
-        return false;
+        return readWholeMap ? Boolean.FALSE : null;
     }
 
     /**
-     * Whether one params-map expression sets {@code p.limit}. {@code put(key, value)} and
-     * {@code Map.of(k, v, …)} are inspected; {@code p.limit = -1} is Query Builder's "no limit".
+     * What one params-map expression says about {@code p.limit}. {@code put(key, value)},
+     * {@code Map.of(k, v, …)} and an empty map container are read: {@code TRUE} for an enabling
+     * {@code p.limit}, {@code FALSE} for a map that was read and does not set one ({@code p.limit = -1}
+     * is Query Builder's "no limit"). {@code null} for anything this method cannot read — notably a
+     * helper call that builds the map.
      */
     private static Boolean limitSetting(Expression source) {
+        if (source instanceof com.github.javaparser.ast.expr.ObjectCreationExpr) {
+            return Boolean.FALSE; // new HashMap<>(): an empty map, no limit in it
+        }
         if (!(source instanceof MethodCallExpr call)) {
             return null;
         }
         if (call.getNameAsString().equals("put") && call.getArguments().size() >= 2) {
             if (!isLimitKey(call.getArgument(0))) {
-                return null;
+                return Boolean.FALSE;
             }
             return !isDisabledLimit(call.getArgument(1));
         }
@@ -464,6 +482,7 @@ public final class ResourceLeakVisitor {
                     return !isDisabledLimit(call.getArgument(i + 1));
                 }
             }
+            return Boolean.FALSE;
         }
         return null;
     }
