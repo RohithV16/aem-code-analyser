@@ -37,6 +37,41 @@ class QueryBoundednessTest {
         return findings.get(0);
     }
 
+    // ── #106: the word "limit" is not a limit clause ─────────────────────────────────────────────
+
+    @Test
+    void likePatternContainingTheWordLimitIsStillUnbounded() {
+        QueryTraversalFinding finding = single("qm.createQuery(\"SELECT * FROM [dam:Asset] AS a \""
+                + " + \"WHERE ISDESCENDANTNODE(a, '/content/dam') AND [dc:description] LIKE '%limit%'\","
+                + " \"JCR-SQL2\");");
+
+        assertFalse(finding.bounded(), "A LIKE value mentioning 'limit' is not a result limit");
+    }
+
+    @Test
+    void nodetypeNamedRateLimitIsStillUnbounded() {
+        QueryTraversalFinding finding = single(
+                "qm.createQuery(\"SELECT * FROM [acme:RateLimit] AS r\", \"JCR-SQL2\");");
+
+        assertFalse(finding.bounded(), "A bracketed nodetype containing 'limit' is not a result limit");
+    }
+
+    @Test
+    void limitClauseIsBounded() {
+        QueryTraversalFinding finding = single("qm.createQuery(\"SELECT * FROM [dam:Asset] AS a \""
+                + " + \"WHERE ISDESCENDANTNODE(a, '/content/dam') LIMIT 25\", \"JCR-SQL2\");");
+
+        assertTrue(finding.bounded(), "A LIMIT clause bounds the result set");
+    }
+
+    @Test
+    void xpathMaxResultsOptionIsBounded() {
+        QueryTraversalFinding finding = single(
+                "qm.createQuery(\"//element(*, dam:Asset) (maxResults 20)\", \"xpath\");");
+
+        assertTrue(finding.bounded(), "The XPath maxResults option bounds the result set");
+    }
+
     // ── #105: the query text may live in a constant or a local variable ──────────────────────────
 
     private List<QueryTraversalFinding> parse(String source) {

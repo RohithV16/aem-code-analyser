@@ -246,10 +246,67 @@ public final class ResourceLeakVisitor {
                 .anyMatch(assign -> assign.getTarget().toString().equals(name));
     }
 
-    /** The {@code LIMIT} / {@code maxResults} clause the rule always recognised in the literal. */
+    /**
+     * The {@code LIMIT} / {@code maxResults} clause, matched as a clause rather than as a word.
+     *
+     * <p>A statement is bounded when it carries a real limit clause — {@code LIMIT 50},
+     * {@code LIMIT $n} (JCR-SQL2) or {@code maxResults …} (XPath). Quoted values and bracketed
+     * property/nodetype names are stripped first, so {@code LIKE '%limit%'} and
+     * {@code [acme:RateLimit]} are not read as clauses: they mention the word, they do not limit the
+     * result set.
+     */
     private static boolean hasLiteralLimit(String query) {
-        String lower = query.toLowerCase(Locale.ROOT);
-        return lower.contains("limit") || lower.contains("maxresults");
+        String stripped = stripLiteralRegions(query);
+        return LIMIT_CLAUSE.matcher(stripped).find() || MAX_RESULTS_CLAUSE.matcher(stripped).find();
+    }
+
+    /** JCR-SQL2 {@code LIMIT <n>} / {@code LIMIT $bind}. */
+    private static final java.util.regex.Pattern LIMIT_CLAUSE =
+            java.util.regex.Pattern.compile("(?i)\\blimit\\s+(\\d+|\\$)");
+
+    /** XPath {@code (maxResults <n>)} option. */
+    private static final java.util.regex.Pattern MAX_RESULTS_CLAUSE =
+            java.util.regex.Pattern.compile("(?i)\\bmaxresults\\b");
+
+    /**
+     * Blanks the contents of quoted string literals ({@code '…'}, with {@code ''} escapes) and of
+     * bracketed names ({@code [ … ]}), keeping the statement's clause words intact.
+     */
+    private static String stripLiteralRegions(String query) {
+        StringBuilder out = new StringBuilder(query.length());
+        boolean inString = false;
+        boolean inBracket = false;
+        for (int i = 0; i < query.length(); i++) {
+            char c = query.charAt(i);
+            if (inString) {
+                if (c == '\'') {
+                    if (i + 1 < query.length() && query.charAt(i + 1) == '\'') {
+                        i++; // '' is an escaped quote inside the literal
+                        continue;
+                    }
+                    inString = false;
+                    out.append('\'');
+                }
+                continue;
+            }
+            if (inBracket) {
+                if (c == ']') {
+                    inBracket = false;
+                }
+                continue;
+            }
+            if (c == '\'') {
+                inString = true;
+                out.append('\'');
+                continue;
+            }
+            if (c == '[') {
+                inBracket = true;
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     /**
