@@ -234,4 +234,75 @@ class QueryBoundednessTest {
         assertEquals(1, findings.size());
         assertFalse(findings.get(0).bounded());
     }
+
+    // ── #104: the limit belongs to the query object, not to the name ─────────────────────────────
+
+    @Test
+    void setLimitInASiblingBranchDoesNotBoundTheOtherBranch() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    void run(boolean assets, javax.jcr.query.QueryManager qm) throws Exception {
+                        if (assets) {
+                            javax.jcr.query.Query q = qm.createQuery(
+                                    "SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam')",
+                                    "JCR-SQL2");
+                            q.getResult();
+                        } else {
+                            javax.jcr.query.Query q = qm.createQuery(
+                                    "SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam/x')",
+                                    "JCR-SQL2");
+                            q.setLimit(10);
+                            q.getResult();
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(2, findings.size());
+        assertFalse(findings.get(0).bounded(), "The branch without setLimit is unbounded");
+        assertTrue(findings.get(1).bounded(), "The branch that sets the limit stays bounded");
+    }
+
+    @Test
+    void limitOnThePreviousObjectDoesNotBoundAReassignedQuery() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    void run(javax.jcr.query.QueryManager qm) throws Exception {
+                        javax.jcr.query.Query q = qm.createQuery(
+                                "SELECT * FROM [cq:Page] AS p WHERE ISDESCENDANTNODE(p, '/content/acme')",
+                                "JCR-SQL2");
+                        q.setLimit(10);
+                        q = qm.createQuery(
+                                "SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam')",
+                                "JCR-SQL2");
+                        q.getResult();
+                    }
+                }
+                """);
+
+        assertEquals(2, findings.size());
+        assertTrue(findings.get(0).bounded(), "The first query object is limited");
+        assertFalse(findings.get(1).bounded(), "The reassigned one is not");
+    }
+
+    @Test
+    void conditionalSetLimitOnTheSameVariableDoesNotBound() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    void run(boolean paged, javax.jcr.query.QueryManager qm) throws Exception {
+                        javax.jcr.query.Query q = qm.createQuery(
+                                "SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam')",
+                                "JCR-SQL2");
+                        if (paged) {
+                            q.setLimit(20);
+                        }
+                        q.getResult();
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size());
+        assertFalse(findings.get(0).bounded(),
+                "A limit applied on only one path does not bound the other");
+    }
 }

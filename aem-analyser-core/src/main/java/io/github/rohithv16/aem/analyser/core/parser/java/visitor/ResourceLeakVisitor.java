@@ -311,9 +311,14 @@ public final class ResourceLeakVisitor {
 
     /**
      * {@code Query.setLimit(n)} in either documented form: chained onto the creating call
-     * ({@code createQuery(sql, lang).setLimit(50)}) or on the variable it was assigned to. Only a
-     * positive, resolvable value counts; {@code setLimit(0)} removes the limit per the JCR spec, and a
-     * value this file cannot resolve is not proof.
+     * ({@code createQuery(sql, lang).setLimit(50)}) or on the variable it was assigned to.
+     *
+     * <p>The limit is tied to the query object, not to the name: an assigned {@code setLimit} counts
+     * only when it sits in the same block as the {@code createQuery} that binds that name, after it,
+     * and before any reassignment of the name. A same-named {@code Query} in a sibling branch, or the
+     * previous object a reused name pointed at, therefore cannot bound this query. Only a positive,
+     * resolvable value counts; {@code setLimit(0)} removes the limit per the JCR spec, and a value
+     * this file cannot resolve is not proof.
      */
     private boolean hasSetLimitCall(MethodCallExpr createQuery) {
         Node current = createQuery;
@@ -327,18 +332,70 @@ public final class ResourceLeakVisitor {
             current = parent;
         }
         String variable = findAssignedVariableName(createQuery);
-        Node scope = findEnclosingScope(createQuery);
-        if (variable == null || scope == null) {
+        Node binding = findBinding(createQuery);
+        if (variable == null || binding == null) {
             return false;
         }
-        for (MethodCallExpr call : scope.findAll(MethodCallExpr.class)) {
-            if (call.getNameAsString().equals("setLimit") && call.getArguments().size() == 1
-                    && call.getScope().map(scopeExpr -> scopeExpr.toString().equals(variable)).orElse(false)
-                    && isPositiveLimit(call.getArgument(0))) {
-                return true;
+        com.github.javaparser.ast.stmt.BlockStmt block =
+                binding.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).orElse(null);
+        if (block == null) {
+            return false;
+        }
+        for (MethodCallExpr call : block.findAll(MethodCallExpr.class)) {
+            if (!call.getNameAsString().equals("setLimit") || call.getArguments().size() != 1
+                    || !isPositiveLimit(call.getArgument(0))) {
+                continue;
             }
+            if (!call.getScope().map(scopeExpr -> scopeExpr.toString().equals(variable)).orElse(false)) {
+                continue;
+            }
+            // Same block as the binding: a limit inside a branch of it is not a guarantee either.
+            if (!call.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).map(block::equals).orElse(false)) {
+                continue;
+            }
+            if (!isAfter(call, createQuery)) {
+                continue; // set before this query existed: it belongs to a previous object
+            }
+            if (isReassignedBetween(variable, createQuery, call, binding)) {
+                continue; // the name pointed at another Query by the time this limit was set
+            }
+            return true;
         }
         return false;
+    }
+
+    /** The declarator or assignment that binds this call's result to a variable. */
+    private static Node findBinding(Node node) {
+        Node current = node;
+        while (current != null) {
+            if (current instanceof VariableDeclarator || current instanceof com.github.javaparser.ast.expr.AssignExpr) {
+                return current;
+            }
+            current = current.getParentNode().orElse(null);
+        }
+        return null;
+    }
+
+    /** True when {@code later} starts after {@code earlier} in the source. */
+    private static boolean isAfter(Node later, Node earlier) {
+        long laterPosition = position(later);
+        return laterPosition >= 0 && laterPosition > position(earlier);
+    }
+
+    private static long position(Node node) {
+        return node.getRange().map(range -> ((long) range.begin.line << 20) | range.begin.column).orElse(-1L);
+    }
+
+    /** True when the name is assigned to a different object between these two nodes. */
+    private static boolean isReassignedBetween(String name, Node from, Node to, Node binding) {
+        List<com.github.javaparser.ast.expr.AssignExpr> assignments = binding
+                .findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class)
+                .map(block -> block.findAll(com.github.javaparser.ast.expr.AssignExpr.class))
+                .orElse(List.of());
+        return assignments.stream()
+                .filter(assign -> assign != binding)
+                .filter(assign -> assign.getTarget().toString().equals(name))
+                .anyMatch(assign -> isAfter(assign, from) && !isAfter(assign, to));
     }
 
     /** True when the expression folds to an integer greater than zero. */
