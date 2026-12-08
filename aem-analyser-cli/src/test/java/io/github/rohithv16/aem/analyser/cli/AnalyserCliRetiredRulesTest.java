@@ -80,6 +80,63 @@ class AnalyserCliRetiredRulesTest {
                         + run.errors());
     }
 
+    /**
+     * #129: a severity written for a retired id is ignored by the run, so the catalogue must not
+     * apply it to the replacement either. The retired entry still controls enablement — that is the
+     * one axis the alias deliberately resolves.
+     */
+    @Test
+    void severityWrittenForARetiredIdDoesNotRerankItsReplacement(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Files.writeString(project.resolve(".aem-analyser.yml"),
+                "rules:\n  AEM-QUAL-006:\n    severity: WARNING\n");
+
+        CliTestSupport.Run list = CliTestSupport.run(project, "--list-rules");
+        assertEquals(0, list.exitCode(), list.errors());
+        String liveLine = list.output().lines()
+                .filter(line -> line.strip().startsWith("AEM-QUAL-004"))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("no AEM-QUAL-004 row:\n" + list.output()));
+        assertTrue(liveLine.contains("ERROR"), liveLine);
+        assertFalse(liveLine.contains("WARNING"),
+                "a severity written for the retired id is ignored by the run, so the catalogue must"
+                        + " not advertise it: " + liveLine);
+        assertFalse(liveLine.contains("["),
+                "the retired id's entry is not the live rule's provenance: " + liveLine);
+
+        // The CLI says the same thing while loading the file, and --explain agrees with the gate.
+        assertTrue(list.errors().contains("AEM-QUAL-006 is retired"), list.errors());
+        StringWriter explainOut = new StringWriter();
+        assertEquals(0, new AnalyserCli().printExplain(new PrintWriter(explainOut), "AEM-QUAL-004"));
+        assertTrue(explainOut.toString().contains("Severity:     ERROR"), explainOut.toString());
+    }
+
+    /** The JSON catalogue hands tooling a severity, not a display marker or a lifecycle state. */
+    @Test
+    void listRulesJsonSeverityIsAlwaysADocumentedLevel(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Files.writeString(project.resolve(".aem-analyser.yml"),
+                "rules:\n  AEM-QUAL-006:\n    severity: WARNING\n");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "--list-rules", "--format", "json");
+        assertEquals(0, run.exitCode(), run.errors());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(run.output());
+        boolean sawLive = false;
+        for (var row : json) {
+            String severity = row.path("severity").asText();
+            assertTrue(java.util.List.of("ERROR", "WARNING", "INFO").contains(severity),
+                    row.path("id").asText() + " severity must be a documented level, was '" + severity + "'");
+            if ("AEM-QUAL-004".equals(row.path("id").asText())) {
+                sawLive = true;
+                assertEquals("ERROR", severity, "the retired entry must not lower the live rule");
+                assertEquals("ERROR", row.path("defaultSeverity").asText());
+                assertFalse(row.path("overridden").asBoolean(),
+                        "nothing overrides AEM-QUAL-004 itself");
+            }
+        }
+        assertTrue(sawLive, "AEM-QUAL-004 must be in the catalogue:\n" + run.output());
+    }
+
     @Test
     void listRulesJsonExposesLifecycleState() throws Exception {
         CliTestSupport.Run run = CliTestSupport.runArgs("--list-rules", "--format", "json");

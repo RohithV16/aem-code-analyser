@@ -137,6 +137,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`--list-rules` no longer applies a retired id's severity to its replacement.** A project whose
+  `.aem-analyser.yml` still named AEM-QUAL-006 with a severity saw AEM-QUAL-004 listed as
+  `WARNING*` while `--explain` and the gate kept ERROR, because the catalogue resolved severity
+  through the alias the run deliberately does not. The severity column and the JSON `severity` now
+  read the exact id (enablement still resolves across the alias, as documented), and the JSON field
+  is always one of `ERROR`/`WARNING`/`INFO` with a separate `overridden` flag instead of a
+  `WARNING*` display marker.
+
 - **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
   A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown
   field is user input the run can reject: the message names the baseline file and what is wrong with
