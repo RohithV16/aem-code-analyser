@@ -382,7 +382,7 @@ jobs:
 
             Verify integrity:
             ```bash
-            sha256sum -c SHA256SUMS.txt
+            grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | sha256sum -c -
             ```
 
             Or let the installer verify it and put an `aem-analyser` command on your PATH:
