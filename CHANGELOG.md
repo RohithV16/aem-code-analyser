@@ -229,6 +229,38 @@ All notable changes to this project are documented here. The format follows
   into the demo), strips the local checkout path, and gained `--check`, which CI runs on every push;
   the release job regenerates the demo from the jar it just built and commits it.
 
+- **Distinct findings in one file no longer collapse into one GitLab issue or one code-scanning
+  alert.** `Fingerprint.of()` stays line-free, because that is the baseline multiset identity, but
+  the JSON, SARIF and GitLab reports now publish `Fingerprint.exportedIdentities()`: the first
+  occurrence keeps the bare baseline value and the following ones get `base:2`, `base:3`… in report
+  order. Two `java:S1186` findings on different methods in one class now carry two fingerprints, and
+  the same finding carries the same value in all three formats.
+
+- **`--report-epoch` makes the console report reproducible too.** The default CONSOLE report ended
+  with a `Phases: … ms` line, so three runs over one tree with `SOURCE_DATE_EPOCH` set produced
+  three hashes while the JSON and SARIF files were byte-identical. A fixed report clock now omits
+  the per-phase timings from the report; `-v` still prints them on stderr, where the numbers belong.
+
+- **`--baseline-report` keeps an accepted finding's identity.** The INFO copy it adds to the
+  gate-visible list used to rewrite `subtype` to `SUPPRESSED_BY_BASELINE` and prefix the message
+  with `[baseline] `; both are hashed by `Fingerprint.of()`, so the JSON document published a
+  fingerprint that matched neither the baseline entry nor SARIF's `partialFingerprints` for the same
+  finding. The copy now keeps the real subtype and message, the JSON/SARIF/baseline values agree, and
+  the `[baseline]` marker is rendered by the console and text reports from the acceptance origin.
+
+- **The JSON document no longer publishes an empty text range.** A whole-line finding carried
+  `TextRegion(line, 1, line, 1)`; SARIF widened it to `1..2` and Sonar to `0..1` on their own, while
+  JSON copied the zero-width value and told a dashboard to highlight nothing. `TextRegion` now
+  normalises a same-line span to at least one character, so every format describes the same text.
+
+- **`-o out/aem.json` with two JSON formats is a usage error, not a silently lost report.** JSON,
+  SONAR and GITLAB all write `.json`, and the CLI matched the `-o` extension instead of the format,
+  so `-f JSON,SONAR -o out/aem.json` let the Sonar exporter replace the JSON report (20 bytes,
+  exit 0). Each `ReportFormat` now carries its canonical file name: a canonically named `-o` file goes
+  to that format and the others go to the parent directory, a sole format matching the extension
+  still gets the file, and a genuinely ambiguous path exits 2 naming the two formats and their
+  canonical names.
+
 ## [1.0.10] — 2026-11-16
 
 ### Added

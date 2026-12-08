@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code --report-epoch} installs a fixed clock and drops the wall-clock duration, so the same tree
+ * {@code --report-epoch} installs a fixed clock and drops every wall-clock number, so the same tree
  * yields identical report bytes and a committed dashboard only changes when the findings do.
  */
 class AnalyserCliReproducibleReportTest {
@@ -66,6 +66,41 @@ class AnalyserCliReproducibleReportTest {
         assertTrue(live.output().contains(" s \u00b7"), live.output());
         assertFalse(fixed.output().contains(" s \u00b7"), fixed.output());
         assertTrue(fixed.output().contains("Total Violations: 0"), fixed.output());
+    }
+
+    /**
+     * Issue #118: the console report is the default format and goes to stdout, so the per-phase
+     * millisecond line made every run of an unchanged tree differ even though the flag promises
+     * identical bytes. The numbers now stay on the {@code -v} diagnostics channel (stderr).
+     */
+    @Test
+    void consoleReportIsByteIdenticalUnderAFixedEpoch(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+
+        CliTestSupport.Run first = CliTestSupport.run(project, "--no-html", "--no-sonar", "--no-color",
+                "--report-epoch", "1700000000");
+        Thread.sleep(1100);
+        CliTestSupport.Run second = CliTestSupport.run(project, "--no-html", "--no-sonar", "--no-color",
+                "--report-epoch", "1700000000");
+
+        assertEquals(first.output(), second.output(),
+                "two runs of an unchanged tree with a fixed epoch must be byte-identical on stdout");
+        assertFalse(first.output().contains("Phases:"),
+                "per-phase wall-clock must not be part of a reproducible report: " + first.output());
+        assertTrue(first.output().contains("Total Violations: 0"), first.output());
+    }
+
+    @Test
+    void phaseTimingsStayAvailableOnTheVerboseDiagnosticChannel(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "--no-html", "--no-sonar", "--no-color",
+                "-v", "--report-epoch", "1700000000");
+
+        assertEquals(0, run.exitCode(), run.output());
+        assertTrue(run.errors().contains("Phase timings:"), run.errors());
+        assertTrue(run.errors().contains("discovery"), run.errors());
+        assertFalse(run.output().contains("Phases:"), run.output());
     }
 
     @Test

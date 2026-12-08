@@ -87,6 +87,12 @@ public record Violation(
         return withAcceptance(origin, acceptanceDetail);
     }
 
+    /** Returns a copy at another severity, keeping identity, location and acceptance untouched. */
+    public Violation withSeverity(Severity newSeverity) {
+        return new Violation(ruleId, newSeverity, subtype, message, filePath, region, targetPid,
+                remediation, relatedLocations, acceptance, acceptanceDetail);
+    }
+
     /** Marks this finding as accepted, recording why (e.g. the foreign rule and location). */
     public Violation withAcceptance(AcceptanceOrigin origin, String detail) {
         return new Violation(ruleId, severity, subtype, message, filePath, region, targetPid,

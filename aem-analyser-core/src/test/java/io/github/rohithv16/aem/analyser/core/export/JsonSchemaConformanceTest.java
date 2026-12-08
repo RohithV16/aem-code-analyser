@@ -69,8 +69,9 @@ class JsonSchemaConformanceTest {
         int found = 0;
         for (JsonNode violation : violations) {
             String fingerprint = violation.get("fingerprint").asText("");
-            assertTrue(fingerprint.matches("[0-9a-f]{16}"),
-                    "fingerprint must be the 16-hex-char baseline id, got '" + fingerprint + "'");
+            assertTrue(fingerprint.matches("[0-9a-f]{16}(:\\d+)?"),
+                    "fingerprint must be the 16-hex-char baseline id, plus an occurrence suffix when "
+                            + "several findings share it, got '" + fingerprint + "'");
             found++;
         }
         assertEquals(36, found);

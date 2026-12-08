@@ -77,17 +77,14 @@ public final class BaselineFilter {
         }
         if (keepSuppressed) {
             for (Violation violation : suppressed) {
-                filtered.add(new Violation(
-                        violation.ruleId(),
-                        io.github.rohithv16.aem.analyser.core.model.report.Severity.INFO,
-                        "SUPPRESSED_BY_BASELINE",
-                        "[baseline] " + violation.message(),
-                        violation.filePath(),
-                        violation.region(),
-                        violation.targetPid(),
-                        violation.remediation(),
-                        violation.relatedLocations(),
-                        io.github.rohithv16.aem.analyser.core.model.report.AcceptanceOrigin.BASELINE));
+                // Identity is carried, never rewritten: Fingerprint.of() hashes subtype and message,
+                // so the old synthetic subtype "SUPPRESSED_BY_BASELINE" and "[baseline] " prefix made
+                // the JSON report publish a fingerprint that matched neither the baseline entry nor
+                // SARIF (#126). The marker is rendered from the acceptance origin by the console and
+                // text reports, which is where it belongs.
+                filtered.add(violation.withSeverity(
+                        io.github.rohithv16.aem.analyser.core.model.report.Severity.INFO)
+                        .withAcceptance(io.github.rohithv16.aem.analyser.core.model.report.AcceptanceOrigin.BASELINE));
             }
         }
         return report.withViolations(filtered).withAcceptedViolations(accepted);

@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.analyser.core.export;
 
+import io.github.rohithv16.aem.analyser.core.baseline.Fingerprint;
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisDiagnostic;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisReport;
@@ -50,6 +51,18 @@ public final class SarifReportExporter implements ReportExporter {
 
         List<Map<String, Object>> results = new ArrayList<>();
         FixPlanner fixPlanner = FixPlanner.forReport(report);
+        // Published identities are computed over the results exactly as they are emitted (actionable
+        // first, then accepted), which is the same ordered sequence the JSON and GitLab exporters
+        // publish, so one finding carries one value in every format (#116).
+        List<Violation> published = new ArrayList<>();
+        for (Violation violation : report.violations()) {
+            if (!violation.isAccepted()) {
+                published.add(violation);
+            }
+        }
+        published.addAll(report.acceptedViolations());
+        List<String> fingerprints = Fingerprint.exportedIdentities(published);
+        int nextIdentity = 0;
         for (Violation violation : report.violations()) {
             // Accepted findings reach violations() only in the legacy --baseline-report mode, where
             // an INFO copy is kept for renderers without suppression support; SARIF emits the
@@ -57,10 +70,12 @@ public final class SarifReportExporter implements ReportExporter {
             if (violation.isAccepted()) {
                 continue;
             }
-            results.add(result(violation, ruleIndexes, ruleDefinitions, false, fixPlanner));
+            results.add(result(violation, fingerprints.get(nextIdentity++), ruleIndexes, ruleDefinitions,
+                    false, fixPlanner));
         }
         for (Violation violation : report.acceptedViolations()) {
-            results.add(result(violation, ruleIndexes, ruleDefinitions, true, fixPlanner));
+            results.add(result(violation, fingerprints.get(nextIdentity++), ruleIndexes, ruleDefinitions,
+                    true, fixPlanner));
         }
 
         Map<String, Object> driver = new LinkedHashMap<>();
@@ -113,6 +128,7 @@ public final class SarifReportExporter implements ReportExporter {
      * reopened alert or no finding at all.
      */
     private Map<String, Object> result(Violation violation,
+                                       String fingerprint,
                                        Map<String, Integer> ruleIndexes,
                                        List<Map<String, Object>> ruleDefinitions,
                                        boolean accepted,
@@ -134,9 +150,9 @@ public final class SarifReportExporter implements ReportExporter {
         properties.put("subtype", violation.subtype());
         violation.targetPidOpt().ifPresent(pid -> properties.put("targetPid", pid));
         result.put("properties", properties);
-        // Stable identity so GitHub code scanning tracks the same alert across unrelated edits.
-        result.put("partialFingerprints", ordered("aemAnalyserFingerprint/v1",
-                io.github.rohithv16.aem.analyser.core.baseline.Fingerprint.of(violation)));
+        // Stable identity so GitHub code scanning tracks the same alert across unrelated edits. The
+        // occurrence-suffixed value keeps two same-message findings in one file distinct alerts.
+        result.put("partialFingerprints", ordered("aemAnalyserFingerprint/v1", fingerprint));
         result.put("locations", List.of(location(violation.filePath(), violation.region())));
         if (!violation.relatedLocations().isEmpty()) {
             List<Map<String, Object>> related = new ArrayList<>();

@@ -151,15 +151,14 @@ public final class HtmlReportExporter implements ReportExporter {
         List<Violation> acceptedViolations = new ArrayList<>(report.acceptedViolations());
         if (acceptedViolations.isEmpty()) {
             // Legacy --baseline-report mode (and reports serialized before acceptedViolations()
-            // existed) keeps INFO copies tagged SUPPRESSED_BY_BASELINE in violations() instead.
-            // Only consult them when the model list is empty, so a run that has both is not
-            // double-counted.
+            // existed) keeps INFO copies in violations() instead; they are marked either by the
+            // acceptance origin (#126) or, in reports written before it, by their subtype.
             acceptedViolations.addAll(report.violations().stream()
-                    .filter(v -> "SUPPRESSED_BY_BASELINE".equals(v.subtype()))
+                    .filter(v -> v.isAccepted() || "SUPPRESSED_BY_BASELINE".equals(v.subtype()))
                     .toList());
         }
         List<Violation> activeViolations = report.violations().stream()
-                .filter(v -> !"SUPPRESSED_BY_BASELINE".equals(v.subtype()))
+                .filter(v -> !v.isAccepted() && !"SUPPRESSED_BY_BASELINE".equals(v.subtype()))
                 .toList();
 
         long errors = countBySeverity(activeViolations, Severity.ERROR);
