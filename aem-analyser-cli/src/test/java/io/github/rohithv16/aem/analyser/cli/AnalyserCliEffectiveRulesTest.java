@@ -47,6 +47,31 @@ class AnalyserCliEffectiveRulesTest {
     }
 
     @Test
+    void metaCommandsRejectAnUnknownOrReportOnlyFormat(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+
+        for (String bogus : new String[] {"BOGUS", "jsn"}) {
+            CliTestSupport.Run run = CliTestSupport.run(project, "--list-rules", "--format", bogus);
+            assertEquals(2, run.exitCode(), "an unknown format is a usage error: " + run.output());
+            assertTrue(run.errors().contains("Unknown report format '" + bogus + "'"), run.errors());
+            assertEquals("", run.output(), "no catalogue is printed for an invalid format");
+        }
+
+        CliTestSupport.Run json = CliTestSupport.run(project, "--list-rules", "--format", "json");
+        assertEquals(0, json.exitCode(), json.errors());
+        assertTrue(json.output().stripLeading().startsWith("["), "JSON is still honoured: " + json.output());
+
+        CliTestSupport.Run sarif = CliTestSupport.run(project, "--list-rules", "--format", "SARIF");
+        assertEquals(2, sarif.exitCode(), sarif.output());
+        assertTrue(sarif.errors().contains("print the text catalogue or JSON"), sarif.errors());
+
+        CliTestSupport.Run explain = CliTestSupport.run(project, "--explain", "AEM-DEAD-001",
+                "--format", "BOGUS");
+        assertEquals(2, explain.exitCode(), explain.output());
+        assertTrue(explain.errors().contains("Unknown report format 'BOGUS'"), explain.errors());
+    }
+
+    @Test
     void listRulesHonoursAnExplicitConfigFile(@TempDir Path project) throws Exception {
         CliTestSupport.writeMinimalProject(project);
         Path config = project.resolve("cfg.yml");

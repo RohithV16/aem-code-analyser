@@ -16,7 +16,8 @@ import java.util.Set;
  * @param enableSonar            whether embedded SonarJava analysis is enabled (default: true)
  * @param sonarRules             SonarJava ruleset filter (default: "default")
  * @param maxFileSizeBytes       maximum bytes per source/config/template file (default: 10 MiB)
- * @param timeoutMillis          overall analysis budget in milliseconds (0 = no timeout)
+ * @param timeoutMillis          wall-clock budget for the whole analysis in milliseconds, checked
+ *                               between phases and rule evaluators (0 = no timeout)
  * @param changedFiles           when non-empty, only these reactor-relative files are parsed
  * @param enableCache            reuse the content-hash parse cache under
  *                               {@code target/aem-analyser/cache} (default: true)

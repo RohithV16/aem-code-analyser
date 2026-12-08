@@ -29,6 +29,39 @@ class AnalyserCliOutputPathTest {
         assertFalse(Files.isDirectory(report), "-o with a file extension must not create a directory");
     }
 
+    /** --help promises the extension selects the format; an -o file must never be silently dropped. */
+    @Test
+    void fileExtensionSelectsTheFormatWithoutAnExplicitFormat(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path report = project.resolve("out/aem.sarif");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "-o", report.toString(), "--no-sonar");
+
+        assertEquals(0, run.exitCode(), run.output());
+        assertTrue(Files.isRegularFile(report), "the requested SARIF file must exist: " + run.errors());
+
+        Path json = project.resolve("out2/report.json");
+        CliTestSupport.Run jsonRun = CliTestSupport.run(project, "-o", json.toString(),
+                "--no-html", "--no-sonar");
+        assertEquals(0, jsonRun.exitCode(), jsonRun.output());
+        assertTrue(Files.isRegularFile(json), "a .json -o writes the JSON report: " + jsonRun.errors());
+    }
+
+    /** The extension adds a format; it never replaces the formats the user asked for. */
+    @Test
+    void extensionFormatIsAddedNotSubstituted(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path report = project.resolve("out/aem.sarif");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "-f", "JSON",
+                "-o", report.toString(), "--no-html", "--no-sonar");
+
+        assertEquals(0, run.exitCode(), run.output());
+        assertTrue(Files.isRegularFile(report), "the extension selects SARIF: " + run.errors());
+        assertTrue(Files.isRegularFile(project.resolve("out/aem-analyser-report.json")),
+                "the explicitly requested JSON report still runs: " + run.errors());
+    }
+
     @Test
     void outputDirectoryStillReceivesTheDefaultFileName(@TempDir Path project) throws Exception {
         CliTestSupport.writeMinimalProject(project);

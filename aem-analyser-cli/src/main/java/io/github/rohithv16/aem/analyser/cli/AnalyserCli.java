@@ -23,7 +23,6 @@ import io.github.rohithv16.aem.analyser.core.model.report.GateVerdict;
 import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.rules.RuleCatalog;
-import picocli.AutoComplete;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -100,7 +99,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     private Long maxFileSizeBytes;
 
     @Option(names = {"--timeout"},
-            description = "Overall analysis timeout in seconds (0 or omitted = no timeout).")
+            description = "Wall-clock budget for the whole analysis in seconds (0 or omitted = no timeout). "
+                    + "Checked between phases and rule evaluators; a run that exceeds it stops as incomplete "
+                    + "(exit 2, no gate verdict) instead of reporting a partial scan as a result.")
     private Long timeoutSeconds;
 
     @Option(names = {"--profile"}, split = ",",
@@ -556,14 +557,22 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         if (!listRules && (explainRule == null || explainRule.isBlank())) {
             return OptionalInt.empty();
         }
+        OptionalInt formatProblem = validateMetaFormats();
+        if (formatProblem.isPresent()) {
+            return formatProblem;
+        }
         // Introspection must describe the run the user is about to make: the same config file, the
         // same --severity layer. Reading only the registry defaults made the catalogue disagree with
         // the report it explains.
         EffectiveConfig effective;
+        Path root = resolveProjectRoot();
         try {
-            effective = loadConfig(resolveProjectRoot());
+            effective = loadConfig(root);
         } catch (IOException e) {
-            error("Could not read configuration: " + e.getMessage());
+            // The same sentence an analysis run prints: introspection must not leak Jackson's
+            // reference chain just because it reads the config through a different command (#108).
+            error(FailureMessage.configuration(configurationPath(root), e));
+            debugTrace(e);
             return OptionalInt.of(2);
         } catch (IllegalArgumentException e) {
             error(e.getMessage());
@@ -576,6 +585,33 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     /**
+     * The meta commands print the text catalogue or JSON; any other {@code --format} value is a
+     * usage error, exactly as it is on an analysis run. Silently printing the text table for a typo
+     * (or for a report format the command never writes) made a CI step piping JSON fail on a run that
+     * reported success (#120).
+     */
+    private OptionalInt validateMetaFormats() {
+        for (String format : formats) {
+            String candidate = format == null ? "" : format.strip().toUpperCase(Locale.ROOT);
+            ReportFormat parsed;
+            try {
+                parsed = ReportFormat.valueOf(candidate);
+            } catch (IllegalArgumentException unknown) {
+                error("Unknown report format '" + format + "'. Supported formats: "
+                        + SUPPORTED_FORMATS + ".");
+                return OptionalInt.of(EXIT_USAGE);
+            }
+            if (parsed != ReportFormat.CONSOLE && parsed != ReportFormat.TEXT
+                    && parsed != ReportFormat.JSON) {
+                error("The meta commands print the text catalogue or JSON; '" + parsed
+                        + "' is a report format. Drop --format or use --format JSON.");
+                return OptionalInt.of(EXIT_USAGE);
+            }
+        }
+        return OptionalInt.empty();
+    }
+
+    /**
      * Prints a completion script for one shell. The flag surface is the product here: a reader who
      * has to run {@code --help} to spell {@code --baseline-report} will not use the flag at all.
      */
@@ -583,7 +619,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         String requested = shell == null ? "" : shell.strip();
         CommandLine model = createCommandLine();
         String script = switch (requested.toLowerCase(Locale.ROOT)) {
-            case "bash" -> AutoComplete.bash(model.getCommandName(), model);
+            case "bash" -> ShellCompletion.bash(model);
             case "zsh" -> ShellCompletion.zsh(model.getCommandSpec());
             case "fish" -> ShellCompletion.fish(model.getCommandSpec());
             default -> null;
@@ -668,6 +704,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         // The committed gate is a default layer: it must be resolved before the flags are validated
         // or the formats chosen, so a run with no flags behaves exactly like the pipeline's.
         applyConfigGate(config.gate(), effective.source());
+        applyOutputExtensionFormat();
         List<ReportFormat> reportFormats = parseFormats();
         // One -o file cannot carry two formats that share its extension: fail as a usage error before
         // the scan rather than after it, when the second report would have replaced the first (#135).
@@ -776,7 +813,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             }
             String rawId = spec.substring(0, equals).strip();
             String rawSeverity = spec.substring(equals + 1).strip().toUpperCase(Locale.ROOT);
-            String ruleId = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(rawId)
+            String ruleId = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.lookup(rawId)
                     .map(io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor::id)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown rule '" + rawId
                             + "' in --severity. Run --list-rules to see the rule ids."));
@@ -960,8 +997,10 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
      */
     private int writeDiagnoseBundle(Path root, EffectiveConfig effective, AnalysisReport report) {
         DiagnoseTarget selector = DiagnoseTarget.parse(diagnoseTarget).relativeTo(root);
+        // lookup() knows the embedded SonarJava ids too: a finding is addressed by the id the report
+        // printed ('java:S106'), not only by the first-party AEM ids (#128).
         var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry
-                .find(selector.ruleId());
+                .lookup(selector.ruleId());
         if (descriptor.isEmpty()) {
             error("Unknown rule '" + selector.ruleId() + "' in --diagnose. Run --list-rules to see the ids.");
             return EXIT_USAGE;
@@ -1220,7 +1259,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     int printExplain(PrintWriter out, String ruleId, EffectiveConfig effective) {
-        var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(ruleId);
+        var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.lookup(ruleId);
         if (descriptor.isEmpty()) {
             // Diagnostics belong on stderr: with `-f JSON > report.json` an [ERROR] line on stdout
             // would make the report unparseable. Exit 2 is unchanged.
@@ -1790,6 +1829,35 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     /** Extensions a {@code -o} path may carry to be read as a file rather than a directory. */
     private static final Set<String> REPORT_FILE_EXTENSIONS =
             Set.of("sarif", "json", "html", "htm", "txt", "log", "xml");
+
+    /**
+     * Adds the format implied by an {@code -o} file extension, so the example {@code --help} prints
+     * ({@code -o out/aem.sarif}) writes the SARIF report instead of silently writing only the HTML
+     * dashboard. It is an addition: an explicitly requested format still runs, and the format set is
+     * never replaced.
+     */
+    private void applyOutputExtensionFormat() {
+        if (outputDirectory == null || !looksLikeReportFile(outputDirectory)) {
+            return;
+        }
+        ReportFormat implied = switch (extensionOf(outputDirectory)) {
+            case "sarif" -> ReportFormat.SARIF;
+            case "json" -> ReportFormat.JSON;
+            case "xml" -> ReportFormat.JUNIT;
+            case "txt", "log" -> ReportFormat.TEXT;
+            case "html", "htm" -> ReportFormat.HTML;
+            default -> null;
+        };
+        if (implied == null
+                || formats.stream().anyMatch(format -> format != null
+                        && implied.name().equalsIgnoreCase(format.strip()))) {
+            return;
+        }
+        List<String> merged = new ArrayList<>(formats);
+        merged.add(implied.name());
+        formats = merged;
+        progress("[INFO] Output " + outputDirectory + " selects the " + implied + " report format.");
+    }
 
     /** True when an output path names a file: an existing file, or a known report extension. */
     static boolean looksLikeReportFile(Path path) {
