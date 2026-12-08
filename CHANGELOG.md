@@ -138,6 +138,27 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`--changed-only` is a report scope, not a parse scope.** Narrowing the parse to the changed
+  files made the run answer questions about those files from a partial graph: a changed HTL template
+  that references a model in an unchanged Java file was reported as referencing a class that does
+  not exist (`AEM-DEAD-004`, an error, so the gate failed on a correct change), and a component whose
+  `configurationPid` is folded from an unchanged constants class no longer bound its configuration.
+  The whole tree is now parsed (the content-hash cache keeps that cheap) and the scope is applied to
+  the report, so a scoped run agrees with a full run about every file it reports. Findings in
+  unchanged files are still withheld, but the run now says how many — on stderr for the CLI and as a
+  warning from the Maven plugin — instead of looking clean.
+
+- **A file-level finding no longer disappears from `--changed-only` runs.** An orphaned OSGi
+  configuration carries no line of its own (its region is the whole-file sentinel), and the scope
+  filter compared that region's line 1 against the changed lines, so editing the file anywhere below
+  line 1 dropped the finding. A whole-file finding now matches whenever its file changed.
+
+- **The parse cache sweeps temp files an interrupted write left behind.** A killed run could leave
+  `<key>.json.tmp` in the cache directory forever, and two analyser processes sharing one workspace
+  (a CI matrix, an IDE run beside `mvn verify`) could interleave into the same temp name and move a
+  half-written entry into place. Temp names are now unique per writer (pid + sequence) and a full
+  run's prune sweeps abandoned ones (older than a minute, so a live writer's file is left alone).
+
 - **AEM-PERF-004 reads the query as written, not as spelled.** The query text may now live in a
   `static final` constant, a local `String` or a `+` concatenation of those (a request parameter still
   records nothing, so no query is invented), and boundedness is a `LIMIT <n>` / `maxResults` clause

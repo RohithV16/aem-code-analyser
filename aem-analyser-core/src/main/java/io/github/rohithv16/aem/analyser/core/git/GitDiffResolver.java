@@ -44,18 +44,7 @@ public final class GitDiffResolver {
         }
 
         public boolean matches(String filePath, int line) {
-            if (!isGitRepo) {
-                return true; // Not in git repo: don't filter out anything
-            }
-            if (filePath == null || filePath.isBlank()) {
-                return true;
-            }
-            String normalizedPath = filePath.replace('\\', '/').replaceAll("^/+", "");
-            String matchedFile = changedFiles.stream()
-                    .filter(cf -> normalizedPath.equals(cf) || normalizedPath.endsWith("/" + cf)
-                            || cf.endsWith("/" + normalizedPath))
-                    .findFirst()
-                    .orElse(null);
+            String matchedFile = matchedFile(filePath);
             if (matchedFile == null) {
                 return false;
             }
@@ -72,6 +61,30 @@ public final class GitDiffResolver {
                 return true; // File changed, line numbers unknown or whole-file: match
             }
             return lines.contains(line);
+        }
+
+        /**
+         * True when the file is in the changed set at all. Used for findings that carry no line of
+         * their own (a file-level region): they belong to the whole file, so any edit to it counts.
+         */
+        public boolean matchesFile(String filePath) {
+            return matchedFile(filePath) != null;
+        }
+
+        /** The changed path this finding's path refers to, or {@code null} when it is outside the set. */
+        private String matchedFile(String filePath) {
+            if (!isGitRepo) {
+                return ""; // Not in git repo: don't filter out anything
+            }
+            if (filePath == null || filePath.isBlank()) {
+                return "";
+            }
+            String normalizedPath = filePath.replace('\\', '/').replaceAll("^/+", "");
+            return changedFiles.stream()
+                    .filter(cf -> normalizedPath.equals(cf) || normalizedPath.endsWith("/" + cf)
+                            || cf.endsWith("/" + normalizedPath))
+                    .findFirst()
+                    .orElse(null);
         }
     }
 

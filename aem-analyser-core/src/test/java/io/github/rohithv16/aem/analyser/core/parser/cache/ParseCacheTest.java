@@ -13,7 +13,9 @@ import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -273,6 +275,89 @@ class ParseCacheTest {
         int slash = summary.indexOf('/');
         String tail = summary.substring(slash + 1).trim();
         return Integer.parseInt(tail.substring(0, tail.indexOf(' ')));
+    }
+
+    @Test
+    void identicalBytesAtAnotherPathGetTheirOwnEntry() throws Exception {
+        writeProject();
+        Path original = projectRoot.resolve("core/src/main/java/com/example/models/HeroModel.java");
+        Path copy = projectRoot.resolve("core/src/main/java/com/example/models/copy/HeroModel.java");
+        Files.createDirectories(copy.getParent());
+        Files.writeString(copy, Files.readString(original));
+
+        Path cacheDir = projectRoot.resolve("target/aem-analyser/cache/parse-v1");
+        AnalysisReport cold = analyze(true);
+        String coldSarif = sarif(cold);
+
+        List<Path> entries;
+        try (var stream = Files.list(cacheDir)) {
+            entries = stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList();
+        }
+        // One entry per (bytes, path): a copy of a file must never be handed the original's parse.
+        Set<String> storedPaths = new HashSet<>();
+        for (Path entry : entries) {
+            storedPaths.add(new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(Files.readString(entry)).path("filePath").asText());
+        }
+        assertTrue(storedPaths.contains(original.toAbsolutePath().normalize().toString()),
+                () -> "missing entry for the original: " + storedPaths);
+        assertTrue(storedPaths.contains(copy.toAbsolutePath().normalize().toString()),
+                () -> "missing entry for the copy: " + storedPaths);
+
+        AnalysisReport warm = analyze(true);
+        assertEquals(0, cacheDirMisses(warm), () -> "the copy must be a hit too: " + warm.cacheSummary());
+        assertEquals(coldSarif, sarif(warm), "two paths sharing bytes must not change the report");
+
+        // Point the copy's entry at the original's path: the stored path is part of the identity, so
+        // it must be a miss, never a hit that hands back another file's parse.
+        deleteRecursively(cacheDir);
+        analyze(true);
+        Path copyEntry = null;
+        try (var stream = Files.list(cacheDir)) {
+            for (Path entry : stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
+                String json = Files.readString(entry);
+                if (json.contains(copy.toAbsolutePath().normalize().toString())) {
+                    copyEntry = entry;
+                }
+            }
+        }
+        assertNotNull(copyEntry);
+        Files.writeString(copyEntry, Files.readString(copyEntry)
+                .replace(copy.toAbsolutePath().normalize().toString(),
+                        copy.toAbsolutePath().normalize().toString().toUpperCase(java.util.Locale.ROOT)));
+        AnalysisReport afterTamper = analyze(true);
+        assertTrue(cacheDirMisses(afterTamper) >= 1,
+                () -> "an entry whose stored path no longer matches must be a miss: "
+                        + afterTamper.cacheSummary());
+        assertEquals(coldSarif, sarif(afterTamper));
+    }
+
+    @Test
+    void aWriteNeverLeavesATempFileBehindAndStaleTempsAreSwept() throws Exception {
+        writeProject();
+        analyze(true);
+        Path cacheDir = projectRoot.resolve("target/aem-analyser/cache/parse-v1");
+        try (var stream = Files.list(cacheDir)) {
+            assertEquals(List.of(), stream.map(p -> p.getFileName().toString())
+                            .filter(n -> n.endsWith(".tmp")).toList(),
+                    "a completed run must not leave temp files");
+        }
+
+        // A crashed writer's temp file: unreadable by design, so it must be swept — but a temp file
+        // a sibling process may still be writing stays.
+        Path stale = cacheDir.resolve("deadbeef.json.999-1.tmp");
+        Path live = cacheDir.resolve("deadbeef.json.999-2.tmp");
+        Files.writeString(stale, "{ half written");
+        Files.writeString(live, "{ half written");
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - (ParseCache.STALE_TMP_MILLIS + 60_000L)));
+
+        ParseCache cache = ParseCache.at(cacheDir,
+                io.github.rohithv16.aem.analyser.core.export.VersionInfo.current(), 10 * 1024 * 1024);
+        cache.prune();
+
+        assertFalse(Files.exists(stale), "an abandoned temp file must be swept by prune()");
+        assertTrue(Files.exists(live), "a temp file being written right now must survive prune()");
     }
 
     private static int jsonEntries(Path cacheDir) throws IOException {

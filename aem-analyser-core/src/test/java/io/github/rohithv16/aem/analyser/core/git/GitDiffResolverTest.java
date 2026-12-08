@@ -39,6 +39,23 @@ class GitDiffResolverTest {
         assertFalse(result.matches("core/src/main/java/OtherService.java", 15));
     }
 
+    /**
+     * A finding with no line of its own belongs to the whole file: the scope must ask "did the file
+     * change", not "did line 1 change", or an orphaned configuration edited further down the file
+     * disappears from every {@code --changed-only} run.
+     */
+    @Test
+    void aFileLevelFindingMatchesWheneverItsFileChanged() {
+        String config = "ui.config/src/main/content/jcr_root/apps/example/osgiconfig/config/a.cfg.json";
+        GitDiffResolver.GitDiffResult result = new GitDiffResolver.GitDiffResult(
+                true, Set.of(config), Map.of(config, Set.of(3)));
+
+        assertTrue(result.matchesFile(config), "the file is in the changed set");
+        assertFalse(result.matches(config, 1), "line 1 itself did not change");
+        assertFalse(result.matchesFile("ui.config/src/main/content/jcr_root/other.cfg.json"),
+                "an unchanged file is outside the scope");
+    }
+
     @Test
     void testCurrentGitRepositoryResolution() {
         Path repoRoot = Path.of(".").toAbsolutePath().normalize();

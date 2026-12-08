@@ -25,8 +25,8 @@ import java.util.stream.Stream;
  *
  * <p>The scanner no longer discovers anything. The engine hands it the run's already-discovered
  * Java files (the same set the AEM rules parse) and the reactor's classpath directories, so
- * enabling Sonar cannot widen {@code --changed-only} or {@code --max-file-size} behind the user's
- * back. Removing the two root walks this phase used to perform is what makes it cheap: the AST pass
+ * enabling Sonar cannot widen {@code --max-file-size} behind the user's back, and a scoped run
+ * filters its findings exactly like the AEM rules'. Removing the two root walks this phase used to perform is what makes it cheap: the AST pass
  * itself is unchanged.</p>
  *
  * <p>Why one harness and not a worker pool: SonarJava 8.1's AST scanner keeps process-global
@@ -52,7 +52,7 @@ public final class SonarJavaScanner {
     }
 
     /**
-     * @param javaFiles the exact files to analyse (already filtered by changed-only and size), or
+     * @param javaFiles the exact files to analyse (already filtered by the size cap), or
      *                  {@code null} to fall back to a walk of {@code projectRoot}
      * @param classpath the reactor's {@code target/classes} directories, or {@code null} to
      *                  discover them by walking
