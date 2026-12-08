@@ -1795,6 +1795,13 @@ public final class HtmlReportExporter implements ReportExporter {
                 applyFilters();
               }
 
+              // A deep link pasted into the address bar after load has to be followed too; tab
+              // switches use replaceState (no history entry), so this only fires on a real change.
+              window.addEventListener('hashchange', function () {
+                restoreFromHash();
+                updateCount();
+              });
+
               updateSortIndicators();
               restoreFromHash();
               updateCount();

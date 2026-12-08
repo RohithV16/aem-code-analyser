@@ -650,7 +650,21 @@ class HtmlReportExporterTest {
                 "an unchecked hash value must not become the filter");
     }
 
-    // ---------------------------------------------------------- robustness
+    /**
+     * A deep link edited after load must be followed, not only at first paint: before this the
+     * address bar and the dashboard could disagree until a reload.
+     */
+    @Test
+    void deepLinksChangedAfterLoadAreFollowed() {
+        String html = reportWithOneFinding();
+        String script = html.substring(html.lastIndexOf("<script>"));
+
+        int handler = script.indexOf("window.addEventListener('hashchange'");
+        assertTrue(handler > 0, "the dashboard must follow a deep link changed after load");
+        String block = script.substring(handler, Math.min(handler + 240, script.length()));
+        assertTrue(block.contains("restoreFromHash();"), block);
+        assertTrue(block.contains("updateCount();"), block);
+    }
 
     // ---------------------------------------------------------- robustness
 
