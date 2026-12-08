@@ -312,19 +312,27 @@ class ParseCacheTest {
         // it must be a miss, never a hit that hands back another file's parse.
         deleteRecursively(cacheDir);
         analyze(true);
+        // Compare the parsed filePath, not a substring of the raw JSON: a Windows path is stored
+        // with escaped backslashes, so a raw contains() never matches there.
         Path copyEntry = null;
+        com.fasterxml.jackson.databind.ObjectMapper mapper =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+        String copyPath = copy.toAbsolutePath().normalize().toString();
         try (var stream = Files.list(cacheDir)) {
             for (Path entry : stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
-                String json = Files.readString(entry);
-                if (json.contains(copy.toAbsolutePath().normalize().toString())) {
+                com.fasterxml.jackson.databind.JsonNode json = mapper.readTree(Files.readString(entry));
+                if (copyPath.equals(json.path("filePath").asText())) {
                     copyEntry = entry;
                 }
             }
         }
-        assertNotNull(copyEntry);
-        Files.writeString(copyEntry, Files.readString(copyEntry)
-                .replace(copy.toAbsolutePath().normalize().toString(),
-                        copy.toAbsolutePath().normalize().toString().toUpperCase(java.util.Locale.ROOT)));
+        assertNotNull(copyEntry, () -> "no cache entry for " + copyPath);
+        // Tamper through the JSON tree for the same reason: rewriting the text would be a no-op on
+        // Windows, where the path is escaped.
+        com.fasterxml.jackson.databind.node.ObjectNode tampered =
+                (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(Files.readString(copyEntry));
+        tampered.put("filePath", copyPath.toUpperCase(java.util.Locale.ROOT));
+        Files.writeString(copyEntry, mapper.writeValueAsString(tampered));
         AnalysisReport afterTamper = analyze(true);
         assertTrue(cacheDirMisses(afterTamper) >= 1,
                 () -> "an entry whose stored path no longer matches must be a miss: "
