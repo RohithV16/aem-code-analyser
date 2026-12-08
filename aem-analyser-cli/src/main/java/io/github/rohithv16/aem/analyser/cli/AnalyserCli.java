@@ -806,7 +806,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             }
             String rawId = spec.substring(0, equals).strip();
             String rawSeverity = spec.substring(equals + 1).strip().toUpperCase(Locale.ROOT);
-            String ruleId = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(rawId)
+            String ruleId = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.lookup(rawId)
                     .map(io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor::id)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown rule '" + rawId
                             + "' in --severity. Run --list-rules to see the rule ids."));
@@ -990,8 +990,10 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
      */
     private int writeDiagnoseBundle(Path root, EffectiveConfig effective, AnalysisReport report) {
         DiagnoseTarget selector = DiagnoseTarget.parse(diagnoseTarget).relativeTo(root);
+        // lookup() knows the embedded SonarJava ids too: a finding is addressed by the id the report
+        // printed ('java:S106'), not only by the first-party AEM ids (#128).
         var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry
-                .find(selector.ruleId());
+                .lookup(selector.ruleId());
         if (descriptor.isEmpty()) {
             error("Unknown rule '" + selector.ruleId() + "' in --diagnose. Run --list-rules to see the ids.");
             return EXIT_USAGE;
@@ -1235,7 +1237,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     int printExplain(PrintWriter out, String ruleId, EffectiveConfig effective) {
-        var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(ruleId);
+        var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.lookup(ruleId);
         if (descriptor.isEmpty()) {
             // Diagnostics belong on stderr: with `-f JSON > report.json` an [ERROR] line on stdout
             // would make the report unparseable. Exit 2 is unchanged.

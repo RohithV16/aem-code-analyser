@@ -1,11 +1,14 @@
 package io.github.rohithv16.aem.analyser.cli;
 
 import java.nio.file.Path;
-import java.util.Locale;
 
 /**
- * One {@code --diagnose RULE:PATH:LINE} selector. The path may contain ':' only after the rule id;
- * the line is everything after the last colon, so a path cannot be mistaken for the rule or line.
+ * One {@code --diagnose RULE:PATH:LINE} selector.
+ *
+ * <p>The rule id is everything before the second-to-last colon and the path everything between it
+ * and the last colon, so a rule id may itself contain a colon (the embedded SonarJava findings use
+ * ids like {@code java:S106}) while a path may contain one too ({@code C:\...}). The line is
+ * everything after the last colon.</p>
  */
 record DiagnoseTarget(String ruleId, String path, int line) {
 
@@ -15,14 +18,16 @@ record DiagnoseTarget(String ruleId, String path, int line) {
                     + "\"AEM-DEAD-004:ui.apps/card.html:42\".");
         }
         String value = raw.strip();
-        int first = value.indexOf(':');
         int last = value.lastIndexOf(':');
-        if (first <= 0 || last <= first || last == value.length() - 1) {
+        int pathSeparator = last < 0 ? -1 : value.lastIndexOf(':', last - 1);
+        if (pathSeparator <= 0 || last <= pathSeparator || last == value.length() - 1) {
             throw new IllegalArgumentException("Invalid --diagnose '" + raw
                     + "'. Expected RULE:PATH:LINE, e.g. \"AEM-DEAD-004:ui.apps/card.html:42\".");
         }
-        String ruleId = value.substring(0, first).strip().toUpperCase(Locale.ROOT);
-        String path = value.substring(first + 1, last).strip();
+        // The id keeps the casing the user typed: SonarJava ids are lower-case ('java:S106') and
+        // upper-casing them made the registry look them up under a name nothing produces (#128).
+        String ruleId = value.substring(0, pathSeparator).strip();
+        String path = value.substring(pathSeparator + 1, last).strip();
         int line;
         try {
             line = Integer.parseInt(value.substring(last + 1).strip());
