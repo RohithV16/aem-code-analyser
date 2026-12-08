@@ -281,6 +281,7 @@ clientlib referenced from a sibling module.
 ```bash
 scripts/run-reactor-validation.sh                 # compare against the pinned findings
 scripts/run-reactor-validation.sh <jar> --update  # deliberately re-pin after an intended change
+scripts/run-entry-point-agreement.sh              # CLI, mvn check and gradle agree on one config
 ```
 
 ### Rule documentation

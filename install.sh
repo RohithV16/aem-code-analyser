@@ -124,10 +124,16 @@ java_bin() {
 
 JAVA="$(java_bin)"
 [ -n "$JAVA" ] || die "java not found; install a Java 21 runtime or set JAVA_HOME"
-JAVA_LINE="$("$JAVA" -version 2>&1 | head -n 1)"
+# A JVM that honours JAVA_TOOL_OPTIONS or _JAVA_OPTIONS prints a "Picked up ..." banner before the
+# version line, so parsing only the first line reads the banner and then compares an empty string
+# (`[: : integer expression expected`). Take the line that actually carries the version.
+JAVA_OUTPUT="$("$JAVA" -version 2>&1 || true)"
+JAVA_LINE="$(printf '%s\n' "$JAVA_OUTPUT" | awk '/version "/{ print; exit }')"
 JAVA_MAJOR="$(printf '%s' "$JAVA_LINE" | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p')"
-case "${JAVA_MAJOR:-0}" in
-  ''|*[!0-9]*) die "could not determine the Java version from: $JAVA_LINE" ;;
+case "${JAVA_MAJOR:-}" in
+  ''|*[!0-9]*)
+    die "could not determine the Java version from '${JAVA} -version'; Java 21 or newer is required.
+$JAVA_OUTPUT" ;;
 esac
 [ "$JAVA_MAJOR" -ge 21 ] || die "Java 21 or newer is required; found: $JAVA_LINE"
 
@@ -144,14 +150,23 @@ if [ -n "$FROM" ]; then
   [ -f "${ASSET_DIR}/SHA256SUMS.txt" ] || die "no SHA256SUMS.txt in ${ASSET_DIR}"
   SUMS="${ASSET_DIR}/SHA256SUMS.txt"
   if [ -z "$VERSION" ]; then
-    # Derive the version from the jar name, else fall back to the sums' own jar line.
+    # A jar named for a release carries its version; otherwise read it from the manifest, which
+    # also names the versioned core and plugin jars. The stable `aem-analyser-cli.jar` — the name
+    # v1.0.10 publishes and the verify page hands out — has no version in its own name.
     JAR_NAME="$(basename "$FROM" 2>/dev/null || true)"
     case "$JAR_NAME" in
       aem-analyser-cli-[0-9]*.jar)
         VERSION="${JAR_NAME#aem-analyser-cli-}"; VERSION="${VERSION%.jar}" ;;
-      *) VERSION="$(awk '$2 ~ /aem-analyser-cli/ { print $2; exit }' "$SUMS" \
-                    | sed -n 's/^aem-analyser-cli-\(.*\)\.jar$/\1/p')" ;;
     esac
+    if [ -z "$VERSION" ]; then
+      VERSION="$(awk '$2 ~ /^aem-analyser-cli-[0-9]/ { name = $2;
+          sub(/^aem-analyser-cli-/, "", name); sub(/\.jar$/, "", name); print name; exit }' "$SUMS")"
+    fi
+    if [ -z "$VERSION" ]; then
+      VERSION="$(awk '$2 ~ /^aem-analyser-(core|maven-plugin)-[0-9]/ { name = $2;
+          sub(/^aem-analyser-(core|maven-plugin)-/, "", name); sub(/\.jar$/, "", name);
+          print name; exit }' "$SUMS")"
+    fi
     [ -n "$VERSION" ] || die "could not infer the version from --from; pass --version"
   fi
 else
@@ -171,27 +186,54 @@ VERSION="${VERSION#v}"
 printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$' \
   || die "not a release version: ${VERSION}"
 
-# 1.0.11+ publishes a versioned CLI asset; earlier releases only carry the stable
-# name, so prefer the versioned one and fall back for those.
-ASSET=""
-for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
-  if awk -v name="$candidate" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$SUMS"; then
-    ASSET="$candidate"
-    break
-  fi
-done
-[ -n "$ASSET" ] || die "SHA256SUMS.txt names no CLI jar for ${VERSION}"
+# 1.0.11+ publishes a versioned CLI asset; earlier releases only carry the stable name, so prefer
+# the versioned one and fall back for those. From a local directory the candidate must also exist
+# there: the verify page and the release notes hand out the stable name, so a directory holding only
+# `aem-analyser-cli.jar` is a valid `--from` even when the manifest also lists the versioned twin.
+sums_lists() {
+  awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$SUMS"
+}
 
+ASSET=""
+JAR=""
 if [ -n "$FROM" ]; then
-  if [ -f "$FROM" ] && [ "$(basename "$FROM")" != "$ASSET" ]; then
-    # The caller pointed at one jar, but the sums use a different name (usually the
-    # versioned asset). Use the file they gave as long as the digest matches.
-    JAR="$FROM"
-  else
-    [ -f "${ASSET_DIR}/${ASSET}" ] || die "${ASSET_DIR}/${ASSET} is missing"
-    JAR="${ASSET_DIR}/${ASSET}"
+  if [ -f "$FROM" ]; then
+    FROM_NAME="$(basename "$FROM")"
+    if sums_lists "$FROM_NAME"; then
+      ASSET="$FROM_NAME"
+      JAR="$FROM"
+    fi
   fi
+  if [ -z "$ASSET" ]; then
+    for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
+      if [ -f "${ASSET_DIR}/${candidate}" ] && sums_lists "$candidate"; then
+        ASSET="$candidate"
+        JAR="${ASSET_DIR}/${candidate}"
+        break
+      fi
+    done
+  fi
+  if [ -z "$ASSET" ] && [ -f "$FROM" ]; then
+    # A jar handed over under a name the manifest does not use: keep the caller's file and verify it
+    # against the manifest's digest for the release's CLI asset.
+    for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
+      if sums_lists "$candidate"; then
+        ASSET="$candidate"
+        JAR="$FROM"
+        break
+      fi
+    done
+  fi
+  [ -n "$ASSET" ] || die "no CLI jar named in ${SUMS} is present in ${ASSET_DIR}" \
+    " (looked for aem-analyser-cli-${VERSION}.jar and aem-analyser-cli.jar)"
 else
+  for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
+    if sums_lists "$candidate"; then
+      ASSET="$candidate"
+      break
+    fi
+  done
+  [ -n "$ASSET" ] || die "SHA256SUMS.txt names no CLI jar for ${VERSION}"
   JAR="${TMP}/${ASSET}"
   note "Downloading ${REPO} ${VERSION} …"
   fetch "${RELEASES}/download/v${VERSION}/${ASSET}" "$JAR"

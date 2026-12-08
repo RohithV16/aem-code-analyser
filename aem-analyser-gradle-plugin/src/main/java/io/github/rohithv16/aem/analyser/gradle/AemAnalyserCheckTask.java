@@ -11,6 +11,7 @@ import java.util.Locale;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
+import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.Input;
@@ -23,6 +24,9 @@ import org.gradle.api.tasks.TaskAction;
 import io.github.rohithv16.aem.analyser.core.api.AnalysisContext;
 import io.github.rohithv16.aem.analyser.core.api.AnalysisException;
 import io.github.rohithv16.aem.analyser.core.api.DefaultAemCodeAnalyser;
+import io.github.rohithv16.aem.analyser.core.baseline.BaselineFilter;
+import io.github.rohithv16.aem.analyser.core.baseline.BaselineStore;
+import io.github.rohithv16.aem.analyser.core.baseline.Fingerprint;
 import io.github.rohithv16.aem.analyser.core.config.AnalyserConfig;
 import io.github.rohithv16.aem.analyser.core.config.AnalyserConfigLoader;
 import io.github.rohithv16.aem.analyser.core.export.ExportException;
@@ -66,6 +70,19 @@ public abstract class AemAnalyserCheckTask extends DefaultTask {
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract ConfigurableFileCollection getConfigFiles();
 
+    /**
+     * Issue #111: the accepted-findings baseline, the same file {@code aem-analyser:check} and the
+     * CLI read. A file collection rather than an {@code @InputFile}: the file is optional, and a
+     * collection fingerprints an absent path as "no baseline" instead of failing validation.
+     */
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    public abstract ConfigurableFileCollection getBaselineFiles();
+
+    /** The baseline path the plugin resolved, used to read the file; tracked via {@link #getBaselineFiles()}. */
+    @org.gradle.api.tasks.Internal
+    public abstract RegularFileProperty getBaselineFile();
+
     /** Where {@code aem-analyser.sarif} and {@code aem-analyser.txt} are written. */
     @OutputDirectory
     public abstract org.gradle.api.file.DirectoryProperty getOutputDirectory();
@@ -97,6 +114,8 @@ public abstract class AemAnalyserCheckTask extends DefaultTask {
             // Disabled rules and severity overrides are applied before the reports are written and
             // before the gate counts, so a waiver mutes the finding everywhere, not just in CI.
             report = config.apply(report);
+            // Issue #111: the accepted-findings baseline is part of the same committed contract.
+            report = applyBaseline(report);
             write(output.resolve("aem-analyser.sarif"), new SarifReportExporter(), report);
             write(output.resolve("aem-analyser.txt"), new TextReportExporter(), report);
         } catch (AnalysisException | ExportException | IOException e) {
@@ -151,6 +170,37 @@ public abstract class AemAnalyserCheckTask extends DefaultTask {
         } catch (IOException e) {
             throw new GradleException("AEM Code Analyser could not read "
                     + root.resolve(AnalyserConfigLoader.DEFAULT_FILE) + ": " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Issue #111: applies the accepted-findings baseline the CLI and {@code aem-analyser:check} use.
+     *
+     * <p>Without this a project that baselined its legacy debt before adopting the Gradle plugin
+     * could not get a green build: the same tree passes under the CLI and Maven and fails here,
+     * with no configuration difference. The file is optional — an absent baseline accepts nothing.
+     */
+    private AnalysisReport applyBaseline(AnalysisReport report) {
+        java.io.File baseline = getBaselineFile().getAsFile().getOrNull();
+        if (baseline == null) {
+            return report;
+        }
+        Path path = baseline.toPath();
+        if (!Files.isRegularFile(path)) {
+            return report;
+        }
+        try {
+            var loaded = BaselineStore.load(path);
+            long suppressed = report.violations().stream()
+                    .filter(violation -> loaded.contains(Fingerprint.of(violation)))
+                    .count();
+            AnalysisReport filtered = BaselineFilter.filter(report, loaded);
+            getLogger().lifecycle("AEM Code Analyser: baseline suppressed {} accepted finding(s).",
+                    suppressed);
+            return filtered;
+        } catch (IOException e) {
+            throw new GradleException("AEM Code Analyser could not read the baseline " + path + ": "
+                    + e.getMessage(), e);
         }
     }
 

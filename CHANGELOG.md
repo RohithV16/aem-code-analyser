@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
   clean build replays `FROM-CACHE` — subproject `build/` directories excluded, so a multi-module
   build caches too. It reads the committed `.aem-analyser.yml` (disabled rules, allowlists and the
   `gate:` block) and analyses a project without a `pom.xml` from its `settings.gradle(.kts)` module
-  graph. The same `failOn`/`enableSonar`/`maxWarnings` knobs as the Maven plugin, because a project
+  graph, applies the committed `.aem-analyser-baseline.json` (or `aemAnalyser { baseline = ... }`),
+  and takes the same `failOn`/`enableSonar`/`maxWarnings` knobs as the Maven plugin, because a project
   that moves between the two must not discover a different gate. The release workflow publishes the
   plugin marker and artifact to GitHub Packages. `scripts/run-gradle-plugin-check.sh` proves the
   published coordinate, all four cache/gate states, and the failing exit code.
@@ -222,6 +223,29 @@ All notable changes to this project are documented here. The format follows
   read the exact id (enablement still resolves across the alias, as documented), and the JSON field
   is always one of `ERROR`/`WARNING`/`INFO` with a separate `overridden` flag instead of a
   `WARNING*` display marker.
+- **Every entry point reaches the same verdict on the same committed config.** `aem-analyser:check`
+  now reads the `gate:` block (so `failOn: NONE`, `maxWarnings`, `minCoverage`, `maxDuplication`,
+  `formats` and `output` apply in Maven as they already did in the CLI and the Gradle task — an
+  explicit `-Daem-analyser.*` still wins); `aemAnalyserCheck` applies `.aem-analyser-baseline.json`;
+  and the `mvn site` report applies the rule overrides and the baseline, so a muted rule no longer
+  appears on the published page. `scripts/run-entry-point-agreement.sh` proves the agreement, and the
+  controls where the config or baseline is removed, across the CLI, `mvn check` and
+  `gradle aemAnalyserCheck`.
+
+- **`install.sh` accepts a JDK 21 that prints a `Picked up JAVA_TOOL_OPTIONS` banner.** The version
+  was read from the first line of `java -version`, so a CI image or DevContainer exporting
+  `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS` failed with `[: : integer expression expected` and a message
+  blaming the JDK. It now parses the line carrying `version "` and reports an undeterminable runtime
+  properly.
+
+- **`install.sh --from` works on the published release layout.** The version is inferred from the
+  manifest's versioned core/plugin lines when the CLI asset is the stable `aem-analyser-cli.jar`
+  (v1.0.10), and a directory holding only that jar installs even when the manifest also lists
+  `aem-analyser-cli-<version>.jar` (1.0.11+). Both were documented as working and failed closed.
+
+- **The verify page and release notes check the jar they downloaded.** `sha256sum -c SHA256SUMS.txt`
+  reports the core and plugin jars as missing and exits 1 for a reader who fetched only the CLI; the
+  snippets now filter the manifest to the CLI line (`… | sha256sum -c -`).
 
 - **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
   A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown

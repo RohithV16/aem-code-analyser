@@ -62,6 +62,11 @@ public final class AemAnalyserPlugin implements Plugin<Project> {
             // A missing config file is allowed: a FileCollection simply holds nothing, whereas an
             // @InputFile pointing at an absent path would fail configuration.
             task.getConfigFiles().from(project.file(AnalyserConfigLoader.DEFAULT_FILE));
+            // Issue #111: the baseline is seeded from the extension, whose convention is the same
+            // `.aem-analyser-baseline.json` the CLI and Maven read. An explicit
+            // `aemAnalyser { baseline = file(...) }` replaces it.
+            task.getBaselineFile().convention(extension.getBaseline());
+            task.getBaselineFiles().from(extension.getBaseline());
             task.getFailOn().convention(extension.getFailOn());
             task.getEnableSonar().convention(extension.getEnableSonar());
             task.getMaxWarnings().convention(extension.getMaxWarnings());
