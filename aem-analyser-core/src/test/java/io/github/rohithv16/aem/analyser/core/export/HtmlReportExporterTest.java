@@ -652,6 +652,68 @@ class HtmlReportExporterTest {
 
     // ---------------------------------------------------------- robustness
 
+    // ---------------------------------------------------------- robustness
+
+    /**
+     * Messages are linter text: they can contain markup, quotes, ampersands and newlines. All of it
+     * has to stay text in both the data attributes the exports read and the visible finding.
+     */
+    @Test
+    void markupQuotesAndNewlinesInAMessageStayText() {
+        String message = "<b>angle</b> & \"quote\" 'apos'\nsecond </script><img src=x onerror=alert(1)>";
+        Violation hostile = new Violation("AEM-QUAL-001", Severity.ERROR, null, message,
+                "core/<bad>.java", new TextRegion(3, 1, 3, 10), null, null, List.of());
+
+        String html = new HtmlReportExporter().generateHtml(new AnalysisReport(
+                Path.of("/workspace/project"), Map.of(), List.of(hostile), 10));
+
+        assertTrue(html.contains("data-message=\"&lt;b&gt;angle&lt;/b&gt; &amp; &quot;quote&quot; "
+                + "&#x27;apos&#x27;&#10;second &lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;\""), html);
+        assertTrue(html.contains("<p class=\"finding\">&lt;b&gt;angle&lt;/b&gt;"), html);
+        assertFalse(html.contains("<b>angle</b>"), "a message must never become markup");
+        assertFalse(html.contains("<img src=x"), "a message must not inject an element");
+        assertTrue(html.endsWith("</html>"), "hostile text must not truncate the document");
+    }
+
+    /** A generated path can be 1000 characters with no separator; it must wrap, not overflow. */
+    @Test
+    void aThousandCharacterPathIsEscapedAndBreakable() {
+        String longPath = "ui.apps/src/main/content/jcr_root/apps/" + "x".repeat(1000) + "/comp<onent>.html";
+        Violation deep = new Violation("AEM-COMP-001", Severity.WARNING, null, "classic component",
+                longPath, new TextRegion(1, 1, 1, 5), null, null, List.of());
+
+        String html = new HtmlReportExporter().generateHtml(new AnalysisReport(
+                Path.of("/workspace/project"), Map.of(), List.of(deep), 10));
+
+        assertTrue(longPath.length() > 1000);
+        assertFalse(html.contains(longPath), "the raw path must be escaped in the markup");
+        assertTrue(html.contains("comp&lt;onent&gt;.<wbr>html"), html);
+        assertTrue(html.contains("<wbr>"), "a long path needs break opportunities");
+        assertTrue(html.contains("data-path=\"ui.apps/src/main/content/jcr_root/apps/"),
+                "the export attribute keeps the raw path");
+        assertTrue(html.endsWith("</html>"));
+    }
+
+    /** 400 findings is the realistic upper end; every row renders and the document stays whole. */
+    @Test
+    void fourHundredFindingsRenderEveryRow() {
+        List<Violation> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 400; i++) {
+            many.add(new Violation("AEM-DEAD-001",
+                    i % 3 == 0 ? Severity.ERROR : i % 3 == 1 ? Severity.WARNING : Severity.INFO,
+                    null, "synthetic finding " + i, "core/File" + (i % 40) + ".java",
+                    new TextRegion(i + 1, 1, i + 1, 5), null, null, List.of()));
+        }
+
+        String html = new HtmlReportExporter(java.time.Clock.systemUTC(), 5000).generateHtml(
+                new AnalysisReport(Path.of("/workspace/project"), Map.of(), many, 10));
+
+        assertEquals(400, occurrences(html, "<tr class=\"violation-row\""));
+        assertTrue(html.contains("<table id=\"violationsTable\" data-total=\"400\">"), html);
+        assertTrue(html.contains("Violations Explorer (400)"), html);
+        assertTrue(html.endsWith("</html>"));
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String reportWithOneFinding() {
