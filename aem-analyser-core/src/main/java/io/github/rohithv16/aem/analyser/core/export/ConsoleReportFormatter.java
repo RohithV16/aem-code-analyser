@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.analyser.core.export;
 
+import io.github.rohithv16.aem.analyser.core.model.report.AcceptanceOrigin;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisReport;
 import io.github.rohithv16.aem.analyser.core.model.report.GateVerdict;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
@@ -262,7 +263,7 @@ public final class ConsoleReportFormatter implements ReportExporter {
                     .append(':').append(violation.region().startColumn()).append('\n');
             violation.targetPidOpt().ifPresent(pid ->
                     sb.append("  Target: ").append(pid).append('\n'));
-            sb.append("  ").append(violation.message()).append('\n');
+            sb.append("  ").append(acceptanceMarker(violation)).append(violation.message()).append('\n');
             violation.remediationOpt().ifPresent(r ->
                     sb.append("  Remediation: ").append(r).append('\n'));
             if (!violation.relatedLocations().isEmpty()) {
@@ -305,10 +306,19 @@ public final class ConsoleReportFormatter implements ReportExporter {
                 } else {
                     sb.append(violation.filePath()).append(':').append(violation.region().startLine());
                 }
-                sb.append("  ").append(violation.message()).append('\n');
+                sb.append("  ").append(acceptanceMarker(violation)).append(violation.message())
+                        .append('\n');
             }
         }
         sb.append('\n');
+    }
+
+    /**
+     * The marker for a finding a baseline accepted. It is rendered here, not stored in the message:
+     * the message and subtype are identity-bearing fields hashed by Fingerprint.of (#126).
+     */
+    private static String acceptanceMarker(Violation violation) {
+        return violation.acceptance() == AcceptanceOrigin.BASELINE ? "[baseline] " : "";
     }
 
     private String ruleTitle(String ruleId) {

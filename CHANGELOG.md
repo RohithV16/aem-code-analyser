@@ -208,6 +208,13 @@ All notable changes to this project are documented here. The format follows
   three hashes while the JSON and SARIF files were byte-identical. A fixed report clock now omits
   the per-phase timings from the report; `-v` still prints them on stderr, where the numbers belong.
 
+- **`--baseline-report` keeps an accepted finding's identity.** The INFO copy it adds to the
+  gate-visible list used to rewrite `subtype` to `SUPPRESSED_BY_BASELINE` and prefix the message
+  with `[baseline] `; both are hashed by `Fingerprint.of()`, so the JSON document published a
+  fingerprint that matched neither the baseline entry nor SARIF's `partialFingerprints` for the same
+  finding. The copy now keeps the real subtype and message, the JSON/SARIF/baseline values agree, and
+  the `[baseline]` marker is rendered by the console and text reports from the acceptance origin.
+
 ## [1.0.10] — 2026-11-16
 
 ### Added

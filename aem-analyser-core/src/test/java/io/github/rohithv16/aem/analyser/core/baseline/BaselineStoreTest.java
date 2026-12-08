@@ -129,8 +129,10 @@ class BaselineStoreTest {
         assertEquals(1, filtered.violations().size());
         assertEquals(io.github.rohithv16.aem.analyser.core.model.report.Severity.INFO,
                 filtered.violations().get(0).severity());
-        assertEquals("SUPPRESSED_BY_BASELINE", filtered.violations().get(0).subtype());
-        assertTrue(filtered.violations().get(0).message().startsWith("[baseline]"));
+        assertEquals(accepted.subtype(), filtered.violations().get(0).subtype(),
+                "the copy keeps the real subtype so its fingerprint still matches the baseline entry");
+        assertEquals(accepted.message(), filtered.violations().get(0).message());
+        assertEquals(Fingerprint.of(accepted), Fingerprint.of(filtered.violations().get(0)));
     }
 
     @Test
