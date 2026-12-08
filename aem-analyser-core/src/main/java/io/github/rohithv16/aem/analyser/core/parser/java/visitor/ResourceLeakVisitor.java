@@ -142,12 +142,15 @@ public final class ResourceLeakVisitor {
         int col = call.getRange().map(r -> r.begin.column).orElse(1);
         Expression first = call.getArgument(0);
 
-        if (first instanceof StringLiteralExpr strExpr) {
-            String query = strExpr.getValue();
-            String lang = call.getArguments().size() > 1 && call.getArgument(1) instanceof StringLiteralExpr l
-                    ? l.getValue() : "JCR-SQL2";
+        // The query text need not be inline: a static final constant or a local String variable is the
+        // idiomatic form for a statement longer than a screen line, and it is still the query. Fold
+        // what this file can read; anything else (a method call, a request parameter) records nothing.
+        String query = stringValue(first);
+        if (query != null) {
+            String lang = call.getArguments().size() > 1 ? stringValue(call.getArgument(1)) : null;
             boolean bounded = hasLiteralLimit(query) || hasSetLimitCall(call);
-            traversals.add(new QueryTraversalFinding(filePath, line, col, query, lang, bounded));
+            traversals.add(new QueryTraversalFinding(filePath, line, col, query,
+                    lang != null ? lang : "JCR-SQL2", bounded));
             return;
         }
 
@@ -162,6 +165,85 @@ public final class ResourceLeakVisitor {
                         QueryTraversalFinding.QUERY_BUILDER, bounded));
             }
         }
+    }
+
+    /**
+     * The compile-time text a query argument folds to, or {@code null} when this file cannot read it.
+     * Folds a literal, a text block, a {@code +} concatenation of those, and a name that resolves to a
+     * local variable or a {@code final} field whose initializer folds the same way. A reassigned local,
+     * a method call or a request parameter does not fold: guessing there would invent a query.
+     */
+    private String stringValue(Expression expression) {
+        return stringValue(expression, new HashSet<>());
+    }
+
+    private String stringValue(Expression expression, Set<String> seen) {
+        if (expression instanceof StringLiteralExpr literal) {
+            return literal.getValue();
+        }
+        if (expression instanceof com.github.javaparser.ast.expr.TextBlockLiteralExpr block) {
+            return block.getValue();
+        }
+        if (expression instanceof com.github.javaparser.ast.expr.EnclosedExpr enclosed) {
+            return stringValue(enclosed.getInner(), seen);
+        }
+        if (expression instanceof com.github.javaparser.ast.expr.BinaryExpr binary
+                && binary.getOperator() == com.github.javaparser.ast.expr.BinaryExpr.Operator.PLUS) {
+            String left = stringValue(binary.getLeft(), seen);
+            String right = stringValue(binary.getRight(), seen);
+            return left != null && right != null ? left + right : null;
+        }
+        boolean qualified = expression instanceof com.github.javaparser.ast.expr.FieldAccessExpr;
+        String name;
+        if (expression instanceof com.github.javaparser.ast.expr.NameExpr nameExpr) {
+            name = nameExpr.getNameAsString();
+        } else if (expression instanceof com.github.javaparser.ast.expr.FieldAccessExpr fieldAccess) {
+            name = fieldAccess.getNameAsString();
+        } else {
+            return null;
+        }
+        if (!seen.add(name)) {
+            return null;
+        }
+        for (VariableDeclarator declarator : stringDeclarators(name, !qualified, expression)) {
+            String value = declarator.getInitializer()
+                    .map(initializer -> stringValue(initializer, seen))
+                    .orElse(null);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Declarators that may hold the named string: a local in the enclosing method for a bare name, a
+     * {@code final} or {@code static} field for a qualified one.
+     */
+    private List<VariableDeclarator> stringDeclarators(String name, boolean locals, Node context) {
+        List<VariableDeclarator> declarators = new ArrayList<>();
+        MethodDeclaration method = findEnclosingMethod(context);
+        if (locals && method != null && !isReassigned(name, method)) {
+            method.findAll(VariableDeclarator.class).stream()
+                    .filter(declarator -> declarator.getNameAsString().equals(name))
+                    .filter(declarator -> declarator.getInitializer().isPresent())
+                    .forEach(declarators::add);
+        }
+        context.findCompilationUnit().ifPresent(cu -> cu.findAll(VariableDeclarator.class).stream()
+                .filter(declarator -> declarator.getNameAsString().equals(name))
+                .filter(declarator -> declarator.getInitializer().isPresent())
+                .filter(declarator -> declarator.findAncestor(
+                                com.github.javaparser.ast.body.FieldDeclaration.class)
+                        .map(field -> field.isFinal() || field.isStatic())
+                        .orElse(false))
+                .forEach(declarators::add));
+        return declarators;
+    }
+
+    /** True when the method assigns the name after its declaration, so its initializer is not the value. */
+    private static boolean isReassigned(String name, MethodDeclaration method) {
+        return method.findAll(com.github.javaparser.ast.expr.AssignExpr.class).stream()
+                .anyMatch(assign -> assign.getTarget().toString().equals(name));
     }
 
     /** The {@code LIMIT} / {@code maxResults} clause the rule always recognised in the literal. */

@@ -1,0 +1,126 @@
+package io.github.rohithv16.aem.analyser.core.parser.java.visitor;
+
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
+import io.github.rohithv16.aem.analyser.core.model.perf.QueryTraversalFinding;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Paired probes for the boundedness verdict AEM-PERF-004 reads. Each case has the shape that must be
+ * reported and the shape that must stay silent, so a fix that trades one false positive for a false
+ * negative fails here.
+ */
+class QueryBoundednessTest {
+
+    private final Path file = Path.of("/mock/project/QueryService.java");
+
+    /** Query call sites recorded for one method body; the body is wrapped in a class. */
+    private List<QueryTraversalFinding> traversals(String body) {
+        CompilationUnit cu = StaticJavaParser.parse(
+                "import java.util.*; import com.day.cq.search.*;"
+                        + " class QueryService { void run(javax.jcr.query.QueryManager qm,"
+                        + " javax.jcr.Session session, QueryBuilder builder) throws Exception { "
+                        + body + " } }");
+        return new ResourceLeakVisitor().analyze(cu, file).traversalFindings();
+    }
+
+    private QueryTraversalFinding single(String body) {
+        List<QueryTraversalFinding> findings = traversals(body);
+        assertEquals(1, findings.size(), () -> "expected exactly one recorded call site: " + findings);
+        return findings.get(0);
+    }
+
+    // ── #105: the query text may live in a constant or a local variable ──────────────────────────
+
+    private List<QueryTraversalFinding> parse(String source) {
+        CompilationUnit cu = StaticJavaParser.parse(source);
+        return new ResourceLeakVisitor().analyze(cu, file).traversalFindings();
+    }
+
+    @Test
+    void queryHeldInAStaticConstantIsReported() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    static final String ASSET_QUERY =
+                            "SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam')";
+                    void run(javax.jcr.query.QueryManager qm) throws Exception {
+                        qm.createQuery(ASSET_QUERY, "JCR-SQL2");
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size(), () -> "A constant is still the query: " + findings);
+        assertEquals("SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam')",
+                findings.get(0).queryString());
+        assertFalse(findings.get(0).bounded());
+    }
+
+    @Test
+    void queryHeldInALocalVariableIsReported() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    void run(javax.jcr.query.QueryManager qm) throws Exception {
+                        String sql = "SELECT * FROM [cq:Page] AS p WHERE ISDESCENDANTNODE(p, '/content/acme')";
+                        qm.createQuery(sql, "JCR-SQL2");
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size(), () -> "A local variable is still the query: " + findings);
+        assertFalse(findings.get(0).bounded());
+    }
+
+    @Test
+    void constantPassedToFindResourcesIsReported() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    private static final String ASSET_QUERY =
+                            "SELECT * FROM [dam:Asset] AS a WHERE ISDESCENDANTNODE(a, '/content/dam')";
+                    void run(org.apache.sling.api.resource.ResourceResolver resolver) {
+                        resolver.findResources(ASSET_QUERY, "JCR-SQL2");
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size(), () -> "The query text is what decides, not where it lives: " + findings);
+        assertEquals("JCR-SQL2", findings.get(0).queryLanguage());
+    }
+
+    @Test
+    void constantWithALimitClauseStaysBounded() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    static final String PAGE_QUERY = "SELECT * FROM [cq:Page] AS p"
+                            + " WHERE ISDESCENDANTNODE(p, '/content/acme') LIMIT 10";
+                    void run(javax.jcr.query.QueryManager qm) throws Exception {
+                        qm.createQuery(PAGE_QUERY, "JCR-SQL2");
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.size());
+        assertTrue(findings.get(0).bounded(), "The folded text carries the LIMIT clause");
+    }
+
+    @Test
+    void queryTextFromARequestParameterIsNotRecorded() {
+        List<QueryTraversalFinding> findings = parse("""
+                class S {
+                    void run(javax.jcr.query.QueryManager qm, String requested) throws Exception {
+                        String sql = requested.trim();
+                        qm.createQuery(sql, "JCR-SQL2");
+                    }
+                }
+                """);
+
+        assertTrue(findings.isEmpty(),
+                () -> "An unfoldeable string is not proof of any query text: " + findings);
+    }
+}
