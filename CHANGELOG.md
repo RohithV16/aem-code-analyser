@@ -215,6 +215,11 @@ All notable changes to this project are documented here. The format follows
   finding. The copy now keeps the real subtype and message, the JSON/SARIF/baseline values agree, and
   the `[baseline]` marker is rendered by the console and text reports from the acceptance origin.
 
+- **The JSON document no longer publishes an empty text range.** A whole-line finding carried
+  `TextRegion(line, 1, line, 1)`; SARIF widened it to `1..2` and Sonar to `0..1` on their own, while
+  JSON copied the zero-width value and told a dashboard to highlight nothing. `TextRegion` now
+  normalises a same-line span to at least one character, so every format describes the same text.
+
 ## [1.0.10] — 2026-11-16
 
 ### Added
