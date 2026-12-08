@@ -252,6 +252,83 @@
   "url": "/getting-started/#tune"
  },
  {
+  "id": "/how-it-works/",
+  "kind": "guide",
+  "text": "Discovery, pruned inventory, parsing, the reference graph, rule evaluation, suppression and the gate — the seven stages that turn an AEM reactor into a finding, each named by the class that does it, plus the limits it does not model. On this page The seven stages 1 · Discovery 2 · Inventory 3 · Parse 4 · Graph 5 · Rules 6 · Suppression 7 · Reports and the gate Trace one finding What it does not model Elsewhere …",
+  "title": "How it works — the pipeline behind a finding",
+  "url": "/how-it-works/"
+ },
+ {
+  "id": "/how-it-works/#discovery",
+  "kind": "section",
+  "text": "1 · Discovery: what counts as a project 1 · Discovery: what counts as a project Discovery starts at the path you pass and looks for a pom.xml . If there is one, the engine walks the reactor breadth-first over , reading each POM with Maven's own model reader — the POM is parsed, Maven is never invoked. Parent inheritance and default-active profiles are resolved as part of that read, so a module whose packaging comes …",
+  "title": "How it works — the pipeline behind a finding — 1 · Discovery: what counts as a project",
+  "url": "/how-it-works/#discovery"
+ },
+ {
+  "id": "/how-it-works/#graph",
+  "kind": "section",
+  "text": "4 · Graph: the join that per-module tools cannot do 4 · Graph: the join that per-module tools cannot do The graph is where a module stops being a module. Every parsed artefact that something else can point at becomes a node, and every declaration that names another thing becomes an edge resolved against the whole reactor: Node From OSGiComponentNode @Component types: services, properties, references, activation …",
+  "title": "How it works — the pipeline behind a finding — 4 · Graph: the join that per-module tools cannot do",
+  "url": "/how-it-works/#graph"
+ },
+ {
+  "id": "/how-it-works/#inventory",
+  "kind": "section",
+  "text": "2 · Inventory: one walk, pruned once 2 · Inventory: one walk, pruned once Before anything is parsed, the tree is walked exactly once. The walk does not descend into node_modules , .git , target , .idea , .vscode or vault-work — it skips the subtree at the directory, so the cost of a heavy frontend build is never paid. The result is a typed view of the project: Java sources, HTL templates, .content.xml files, OSGi …",
+  "title": "How it works — the pipeline behind a finding — 2 · Inventory: one walk, pruned once",
+  "url": "/how-it-works/#inventory"
+ },
+ {
+  "id": "/how-it-works/#limits",
+  "kind": "section",
+  "text": "What it does not model What it does not model Static analysis that claims everything is lying. These are the limits that change how you should read a clean report, with the code that draws each line. Limit What you may see Escape hatch No inter-procedural analysis A value that becomes a redirect target three method calls away is a constant to the analyser. Flow is not followed across methods or classes, so a taint …",
+  "title": "How it works — the pipeline behind a finding — What it does not model",
+  "url": "/how-it-works/#limits"
+ },
+ {
+  "id": "/how-it-works/#parse",
+  "kind": "section",
+  "text": "3 · Parse: four languages, one cache 3 · Parse: four languages, one cache Parsing is where the AEM semantics enter. Four parsers run, each producing a plain data object rather than a live compiler tree, which is what lets the graph be built after all of them finish: Java — sources come from src/main/java and src/main/content/jcr_root , because AEM archetypes point sourceDirectory at jcr_root for things like servlet …",
+  "title": "How it works — the pipeline behind a finding — 3 · Parse: four languages, one cache",
+  "url": "/how-it-works/#parse"
+ },
+ {
+  "id": "/how-it-works/#pipeline",
+  "kind": "section",
+  "text": "The seven stages The seven stages One run is a straight line. Each stage hands the next a finished artefact, and a rule never builds one again: no rule re-walks the tree, re-parses a file or re-reads a POM. Stage Produces Implemented by 1 · Discovery The reactor: one descriptor per module, with its packaging and config paths. ProjectDiscoveryEngine 2 · Inventory One pruned, typed list of every file in the tree. …",
+  "title": "How it works — the pipeline behind a finding — The seven stages",
+  "url": "/how-it-works/#pipeline"
+ },
+ {
+  "id": "/how-it-works/#reports",
+  "kind": "section",
+  "text": "7 · Reports and the gate 7 · Reports and the gate One report object feeds every renderer: the console block, the standalone dashboard, SARIF for code scanning, SonarQube external issues, GitLab Code Quality, GitHub and Azure annotations, JUnit XML, a neutral JSON document and a compiler-style text file. The format decides the file name, which is how an explicit -o report.json still knows which of the three JSON …",
+  "title": "How it works — the pipeline behind a finding — 7 · Reports and the gate",
+  "url": "/how-it-works/#reports"
+ },
+ {
+  "id": "/how-it-works/#rules",
+  "kind": "section",
+  "text": "5 · Rules: a predicate over the graph 5 · Rules: a predicate over the graph Every rule implements one method, evaluate(RuleContext) , and returns findings. RuleContext is the whole run in one object: the sealed graph, the parsed artefacts, the module descriptors, the exported packages, the dependency index, the HTL and component scans, and the pruned inventory. A rule is a predicate over that, which is why rules can …",
+  "title": "How it works — the pipeline behind a finding — 5 · Rules: a predicate over the graph",
+  "url": "/how-it-works/#rules"
+ },
+ {
+  "id": "/how-it-works/#suppression",
+  "kind": "section",
+  "text": "6 · Suppression: annotated, not deleted 6 · Suppression: annotated, not deleted Two mechanisms can accept a finding, and neither one hides it. Inline directives are read from Java, HTL and XML comments: suppression directives // aem-analyser-disable-next-line AEM-DEAD-001 # aem-analyser-disable-file AEM-DUP-010 A directive without rule ids suppresses every rule at that position; with ids, matching is per id, so a …",
+  "title": "How it works — the pipeline behind a finding — 6 · Suppression: annotated, not deleted",
+  "url": "/how-it-works/#suppression"
+ },
+ {
+  "id": "/how-it-works/#trace",
+  "kind": "section",
+  "text": "Trace one finding Trace one finding The fixture is useful here because the whole path is visible. AEM-DEAD-001 on com.acme.config.Ghost — an error in the published fixture report — is produced like this: Discovery gives ui.config its configuration files The reactor POM lists four modules. ui.config is a plain jar — nothing content-package about it — but discovery scans every module's src/main/content/jcr_root/apps …",
+  "title": "How it works — the pipeline behind a finding — Trace one finding",
+  "url": "/how-it-works/#trace"
+ },
+ {
   "id": "/issues/#family-a11y",
   "kind": "section",
   "text": "Accessibility Accessibility 2 issues WCAG defects visible in the HTL markup, before a page is rendered. exactly as written, so a missing alt reaches the page even though every other output expression is escaped. screen readers then announce the file name or skip the image entirely, and tools such as axe can only find it after the page is rendered and deployed. add alt with a short description, bind it with …",
@@ -695,7 +772,7 @@
  {
   "id": "/verify/",
   "kind": "decision",
-  "text": "Download the released jar, check its SHA-256 against the release's SHA256SUMS.txt, and reproduce the exact console report this site publishes — no AEM instance, no credentials, no network after the download. Two minutes · three commands Verify it yourself in two minutes You do not have to take the site’s word for what the analyser finds. Download the released jar, check the checksum the release publishes, and run it …",
+  "text": "Download the released jar, check its SHA-256 against the release's SHA256SUMS.txt, and reproduce the exact console report this site publishes — no AEM instance, no credentials, no network after the download. Two minutes · three steps Verify it yourself in two minutes You do not have to take the site’s word for what the analyser finds. Download the released jar, check the checksum the release publishes, and run it …",
   "title": "Verify it yourself in two minutes",
   "url": "/verify/"
  },

@@ -7,7 +7,7 @@ description: "Download the released jar, check its SHA-256 against the release's
 
 <div class="shell prose">
 
-  <p class="eyebrow">Two minutes · three commands</p>
+  <p class="eyebrow">Two minutes · three steps</p>
   <h1>Verify it yourself in two minutes</h1>
   <p class="lede">
     You do not have to take the site’s word for what the analyser finds. Download the released jar,
@@ -27,8 +27,8 @@ description: "Download the released jar, check its SHA-256 against the release's
       <div class="code code--shell">
         <div class="code__bar"><span class="code__label">bash · linux</span></div>
 <pre><code>HOST=https://github.com/RohithV16/aem-code-analyser
-curl -LO "$HOST/releases/latest/download/aem-analyser-cli.jar"
-curl -LO "$HOST/releases/latest/download/SHA256SUMS.txt"
+curl -fsSLO "$HOST/releases/latest/download/aem-analyser-cli.jar"
+curl -fsSLO "$HOST/releases/latest/download/SHA256SUMS.txt"
 grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | sha256sum -c -</code></pre>
       </div>
       <div class="code code--shell">
@@ -36,8 +36,11 @@ grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | sha256sum -c -</code></pre>
 <pre><code>grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | shasum -a 256 -c -</code></pre>
       </div>
       <p class="muted">
-        It prints <code>aem-analyser-cli.jar: OK</code>. Anything else — a missing file, a
-        <code>FAILED</code> line — means the download did not match the release; stop there.
+        Both files are written into the directory you run this from, and <code>-c -</code> hashes the
+        jar in that same directory. It prints <code>aem-analyser-cli.jar: OK</code>. Anything else — a
+        missing file, a <code>FAILED</code> line — means the download did not match the release; stop
+        there. <code>-f</code> makes <code>curl</code> fail instead of saving a 404 page under the jar's
+        name.
         The manifest lists every published asset (the core and plugin jars too), so check the one
         file you downloaded: <code>sha256sum -c SHA256SUMS.txt</code> on its own reports the jars you
         did not download as missing and exits <code>1</code> on a good download.
@@ -56,11 +59,15 @@ grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | sha256sum -c -</code></pre>
         <div class="code__bar"><span class="code__label">bash</span></div>
 <pre><code>git clone https://github.com/RohithV16/aem-code-analyser
 cd aem-code-analyser
-java -jar ~/aem-analyser-cli.jar validation/reactor --no-html --no-color</code></pre>
+java -jar ../aem-analyser-cli.jar validation/reactor --no-html --no-color</code></pre>
       </div>
       <p class="muted">
-        <code>--no-html</code> keeps the run read-only — it prints the report instead of also writing
-        a dashboard. Drop it to get <code>target/aem-analyser/aem-analyser-report.html</code>.
+        Both steps run in the directory the jar landed in: the clone is created next to the jar and
+        the <code>cd</code> drops you one level below it, so the run reaches the jar at
+        <code>../aem-analyser-cli.jar</code>. <code>--no-html</code> keeps the run read-only — it
+        prints the report instead of also writing a dashboard; drop it and the dashboard appears
+        under the fixture, at
+        <code>validation/reactor/target/aem-analyser/aem-analyser-report.html</code>.
       </p>
     </li>
 
