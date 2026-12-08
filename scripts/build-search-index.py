@@ -81,7 +81,7 @@ def kind_for(url: str) -> str:
         return "rule-page"
     if url.startswith("/issues/"):
         return "page"
-    if url == "/reference/" or url == "/getting-started/":
+    if url == "/reference/" or url == "/getting-started/" or url == "/how-it-works/":
         return "guide"
     if url == "/demo/":
         return "demo"

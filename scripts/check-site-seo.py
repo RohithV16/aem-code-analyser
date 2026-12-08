@@ -328,6 +328,53 @@ def check_verify(pages: list[dict[str, str]]) -> None:
     assert "demo-fixture-note" in demo_script, "regenerating the demo must re-add the banner"
 
 
+def check_how_it_works(pages: list[dict[str, str]]) -> None:
+    """The pipeline page is the only place that says what the tool cannot see: it must be linked and complete."""
+    page = next((page for page in pages if page["url"] == "/how-it-works/"), None)
+    assert page, "docs/how-it-works/index.html is missing"
+    assert page.get("sitemap") != "false", "/how-it-works/ must be indexable, or jekyll-sitemap drops it"
+    assert page.get("nav") == "how", "the pipeline page must own the nav slot it highlights"
+    assert page.get("description"), "/how-it-works/ has no meta description"
+    html = Path(str(page["path"])).read_text(encoding="utf-8")
+
+    # The page is the nav's sixth entry: a page nobody can reach is not documentation.
+    header = (DOCS / "_includes/site-header.html").read_text(encoding="utf-8")
+    assert 'href="{{ site.baseurl }}/how-it-works/"' in header, "the main nav must link /how-it-works/"
+    footer = (DOCS / "_includes/site-footer.html").read_text(encoding="utf-8")
+    assert 'href="{{ site.baseurl }}/how-it-works/"' in footer, \
+        "the footer's Documentation column must link /how-it-works/"
+
+    # One section per pipeline stage, in order, each with a heading a reader can scan.
+    stages = ("pipeline", "discovery", "inventory", "parse", "graph", "rules",
+              "suppression", "reports", "trace", "limits")
+    for anchor in stages:
+        section = re.search(r'<section id="' + anchor + r'">(.*?)</section>', html, re.S)
+        assert section, f"/how-it-works/ has no #{anchor} section"
+        assert re.search(r"<h2>", section.group(1)), f"/how-it-works/#{anchor} has no heading"
+
+    # Every stage has to name the code that implements it: an uncited pipeline is a story.
+    for stage_class in ("ProjectDiscoveryEngine", "FileInventory", "JavaSourceParser",
+                        "HtlScanner", "OsgiConfigParser", "ReferenceGraphBuilder",
+                        "RuleCatalog", "RuleEvaluator", "InlineSuppressions",
+                        "BaselineFilter", "GateVerdict", "ReportFormat"):
+        assert stage_class in html, f"/how-it-works/ never names {stage_class}"
+
+    # The honest limits are the reason the page exists; all three must survive an edit.
+    limits = html[html.find('id="limits"'):]
+    for limit, citation in (("inter-procedural", "resolveInjection"),
+                            ("Supertype chains that leave the tree", "resolveThroughSuperType"),
+                            ("Session-based services", "AemDead003ARule")):
+        assert limit.lower() in limits.lower(), f"/how-it-works/ dropped the limit: {limit}"
+        assert citation in limits, f"the '{limit}' limit does not cite the class that draws it"
+
+    # jekyll-sitemap derives its URL set from the source tree, so this asserts the page will be in it.
+    config = site_config()
+    base = config["url"] + config["baseurl"]
+    indexable = [p for p in pages if p.get("sitemap") != "false"]
+    assert base + "/how-it-works/" in {base + p["url"] for p in indexable}, \
+        "/how-it-works/ would be absent from the generated sitemap"
+
+
 def check_home_families(pages: list[dict[str, str]]) -> None:
     """The overview's family table is derived from the generated catalogue, not written from memory."""
     home = next(page for page in pages if page["url"] == "/")
@@ -482,6 +529,7 @@ def main() -> int:
     check_cross_references(pages, rule_pages)
     check_compare(pages)
     check_verify(pages)
+    check_how_it_works(pages)
     check_home_families(pages)
     check_cli_reference(pages)
     check_getting_started(pages)
