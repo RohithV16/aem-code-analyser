@@ -1173,8 +1173,13 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", rule.id());
             row.put("name", rule.name());
-            row.put("severity", severityCell(rule, effective));
+            // Machine-readable: the effective level as one of ERROR/WARNING/INFO, never the text
+            // table's marker ("WARNING*") and never a lifecycle state ("RETIRED"/"DISABLED").
+            // A consumer mapping severity by string must not fall through a default (#129).
+            row.put("severity", effectiveSeverity(rule, effective).name());
+            row.put("overridden", effectiveSeverity(rule, effective) != rule.defaultSeverity());
             row.put("defaultSeverity", rule.defaultSeverity().name());
+            row.put("subtypeSeverities", new LinkedHashMap<>(rule.subtypeSeverities()));
             row.put("effortMinutes", rule.effortMinutes());
             row.put("tags", rule.tags());
             row.put("helpUri", rule.helpUri());
@@ -1209,22 +1214,40 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         return 0;
     }
 
-    /** The severity column of one {@code --list-rules} line, reflecting disablement and overrides. */
+    /**
+     * The level the run will actually report for {@code rule}: a config entry naming this exact id,
+     * otherwise the catalogued level.
+     *
+     * <p>Exact id only, the same way {@code AnalyserConfig.withSeverityOverride} applies a config
+     * entry. Resolving severity through a retired alias made {@code --list-rules} advertise a
+     * downgrade the gate never honoured: {@code severity: WARNING} written for the retired
+     * AEM-QUAL-006 rendered the live AEM-QUAL-004 as {@code WARNING*} while the run still failed at
+     * ERROR (#129). Enablement still resolves across the alias — that is what the alias is for.
+     */
+    private static Severity effectiveSeverity(
+            io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor rule,
+            EffectiveConfig effective) {
+        AnalyserConfig.RuleOverride override = effective.config().rules().get(rule.id());
+        return override != null && override.severity() != null
+                ? override.severity() : rule.defaultSeverity();
+    }
+
+    /**
+     * The severity column of one {@code --list-rules} line: the effective level, marked with
+     * {@code *} when it differs from the catalogue, plus the two lifecycle states a rule can be in.
+     */
     private static String severityCell(
             io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor rule,
             EffectiveConfig effective) {
         if (RuleCatalog.isRetired(rule.id())) {
             return "RETIRED";
         }
-        AnalyserConfig.RuleOverride override = effective.config().overrideFor(rule.id());
-        if (override != null && override.disabled()) {
+        AnalyserConfig.RuleOverride enablement = effective.config().overrideFor(rule.id());
+        if (enablement != null && enablement.disabled()) {
             return "DISABLED";
         }
-        if (override != null && override.severity() != null
-                && override.severity() != rule.defaultSeverity()) {
-            return override.severity().name() + "*";
-        }
-        return rule.defaultSeverity().name();
+        Severity severity = effectiveSeverity(rule, effective);
+        return severity == rule.defaultSeverity() ? severity.name() : severity.name() + "*";
     }
 
     /** Why a rule reads differently from its default: disabled, overridden, or retired. */
@@ -1300,6 +1323,18 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
                                     + "; default " + rule.defaultSeverity() + ")"));
         }
         out.println("  Type:         " + rule.type());
+        if (!rule.subtypeSeverities().isEmpty()) {
+            // The page and the catalogue publish the rule's own level; a subtype the rule reports
+            // differently is part of the same declaration, so explain names it here too.
+            StringBuilder narrowed = new StringBuilder();
+            for (Map.Entry<String, Severity> entry : rule.subtypeSeverities().entrySet()) {
+                if (!narrowed.isEmpty()) {
+                    narrowed.append(", ");
+                }
+                narrowed.append(entry.getKey()).append('=').append(entry.getValue());
+            }
+            out.println("  By subtype:   " + narrowed);
+        }
         out.println("  Effort:       " + rule.effortMinutes() + " minutes");
         out.println("  Tags:         " + String.join(", ", rule.tags()));
         if (rule.cwe() != null) {

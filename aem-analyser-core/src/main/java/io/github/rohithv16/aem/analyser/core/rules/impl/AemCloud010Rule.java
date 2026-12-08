@@ -8,7 +8,6 @@ import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.graph.node.OSGiConfigNode;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
-import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.parser.vault.VaultReplicationContentParser;
 import io.github.rohithv16.aem.analyser.core.rules.RuleContext;
@@ -86,7 +85,7 @@ public final class AemCloud010Rule implements RuleEvaluator {
             String detail = describe(agent);
             violations.add(new Violation(
                     RuleId.AEM_CLOUD_010.id(),
-                    RuleId.AEM_CLOUD_010.defaultLevel(),
+                    RuleId.AEM_CLOUD_010.severityFor("LEGACY_REPLICATION_CONTENT"),
                     "LEGACY_REPLICATION_CONTENT",
                     "Replication agent content '" + (agent == null ? normalized : agent.nodePath())
                             + "' is shipped under /etc/replication" + detail
@@ -136,7 +135,7 @@ public final class AemCloud010Rule implements RuleEvaluator {
             }
             violations.add(new Violation(
                     RuleId.AEM_CLOUD_010.id(),
-                    RuleId.AEM_CLOUD_010.defaultLevel(),
+                    RuleId.AEM_CLOUD_010.severityFor("REPLICATION_OSGI_CONFIG"),
                     "REPLICATION_OSGI_CONFIG",
                     "OSGi configuration for '" + pid + "' tunes a replication transport, queue or "
                             + "distribution agent. On AEM as a Cloud Service these services are not "
@@ -179,7 +178,7 @@ public final class AemCloud010Rule implements RuleEvaluator {
                 int line = type.getName().getRange().map(range -> range.begin.line).orElse(1);
                 violations.add(new Violation(
                         RuleId.AEM_CLOUD_010.id(),
-                        Severity.ERROR,
+                        RuleId.AEM_CLOUD_010.severityFor("CUSTOM_TRANSPORT_HANDLER"),
                         "CUSTOM_TRANSPORT_HANDLER",
                         "Class '" + type.getNameAsString() + "' implements '" + matched
                                 + "'. AEM as a Cloud Service never calls a project transport: "

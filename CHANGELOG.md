@@ -111,6 +111,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **AEM-CLOUD-009 and AEM-CLOUD-010 are published as ERROR.** Their fatal subtypes (a container
+  that ships its own `jcr_root`, a bundle embedded outside an `.../install` path, a custom
+  `TransportHandler` with no transport to plug into) already failed the gate at ERROR while the
+  catalogue, `--explain`, the SARIF rule metadata and the reference page all said WARNING. The
+  inert subtypes keep their WARNING — `UNREACHABLE_MODULE`, `LEGACY_REPLICATION_CONTENT`,
+  `REPLICATION_OSGI_CONFIG` — now as a declared narrowing in `RuleId` instead of a literal in the
+  evaluator, and `--explain`/`--list-rules --format json` list it (`subtypeSeverities`). The gate
+  outcome for a project is unchanged; a reader of the catalogue, and a consumer that maps
+  `defaultConfiguration`, now sees the level the run has always enforced.
+
 - **`--fail-on NONE` skips the severity gate, not the quality thresholds.** Report-only mode has
   always failed the run on a `--min-coverage`, `--max-duplication` or `--max-warnings` breach; the
   reference and getting-started pages now say so instead of "always exits 0", and a test pins the
@@ -197,6 +207,21 @@ All notable changes to this project are documented here. The format follows
 - **`FILE_TOO_LARGE` reports the limit the user set.** A sub-MiB `--max-file-size` was divided by
   1048576 and printed as `exceeds 0 MiB`; the diagnostic now says `exceeds 100 bytes` (and
   `10485760 bytes (10 MiB)` for larger limits).
+- **AEM-SEC-002 is a VULNERABILITY, not a code smell.** The rule already carried `security` tags,
+  CWE-601/CWE-918 and SARIF `security-severity: 8.0`, but its `RuleType` fell through to
+  `CODE_SMELL`, so `--explain` and the Sonar generic-issue import filed an open redirect / SSRF as
+  a maintainability smell (MAJOR) while GitHub code scanning saw a critical security alert.
+  SonarQube counts only VULNERABILITY issues toward the Security Rating, so a team gating in Sonar
+  never moved when the rule fired. A rule with a SARIF security severity is now required to be
+  typed VULNERABILITY by `RuleSeverityConsistencyTest`.
+
+- **`--list-rules` no longer applies a retired id's severity to its replacement.** A project whose
+  `.aem-analyser.yml` still named AEM-QUAL-006 with a severity saw AEM-QUAL-004 listed as
+  `WARNING*` while `--explain` and the gate kept ERROR, because the catalogue resolved severity
+  through the alias the run deliberately does not. The severity column and the JSON `severity` now
+  read the exact id (enablement still resolves across the alias, as documented), and the JSON field
+  is always one of `ERROR`/`WARNING`/`INFO` with a separate `overridden` flag instead of a
+  `WARNING*` display marker.
 
 - **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
   A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown

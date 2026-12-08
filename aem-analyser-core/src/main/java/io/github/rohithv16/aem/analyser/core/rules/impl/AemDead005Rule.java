@@ -2,7 +2,6 @@ package io.github.rohithv16.aem.analyser.core.rules.impl;
 
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
-import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.rules.RuleContext;
 import io.github.rohithv16.aem.analyser.core.rules.RuleEvaluator;
@@ -75,7 +74,7 @@ public final class AemDead005Rule implements RuleEvaluator {
             }
             violations.add(new Violation(
                     RuleId.AEM_DEAD_005.id(),
-                    Severity.INFO,
+                    RuleId.AEM_DEAD_005.defaultLevel(),
                     "ORPHANED_CLIENTLIB_CATEGORY",
                     "Client library category '" + category + "' is never referenced by a template"
                             + " or another client library.",

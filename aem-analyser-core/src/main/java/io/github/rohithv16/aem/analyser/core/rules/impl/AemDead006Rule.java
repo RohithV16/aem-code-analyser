@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.rohithv16.aem.analyser.core.discovery.FileInventory;
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
-import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.rules.RuleContext;
 import io.github.rohithv16.aem.analyser.core.rules.RuleEvaluator;
@@ -136,7 +135,7 @@ public final class AemDead006Rule implements RuleEvaluator {
         int column = dictionaries.isEmpty() ? usages.get(0).column() : 1;
         return List.of(new Violation(
                 RuleId.AEM_DEAD_006.id(),
-                Severity.INFO,
+                RuleId.AEM_DEAD_006.severityFor("MISSING_BASELINE_DICTIONARY"),
                 "MISSING_BASELINE_DICTIONARY",
                 "No baseline (en) i18n dictionary: " + detail + ", so translation keys used by"
                         + " templates and models cannot be checked.",
