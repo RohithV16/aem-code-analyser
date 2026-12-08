@@ -59,3 +59,32 @@ class ProbeRankedNarrowSelectorServlet implements Servlet {
     public String getServletInfo() { return "probe-ranked-narrow-selectors"; }
     public void destroy() { }
 }
+
+// Clean twin of the omitted-methods probe: extending SlingAllMethodsServlet changes nothing about the
+// registration. Sling takes the methods default "regardless of which methods are actually
+// implemented/handled by the servlet", so this POST-only registration and the GET/HEAD default below
+// share no method and must stay silent.
+@Component(service = Servlet.class,
+        property = {"sling.servlet.resourceTypes=probe/components/dup-methods",
+                "sling.servlet.selectors=print",
+                "sling.servlet.extensions=html",
+                "sling.servlet.methods=POST"})
+class ProbePostOnlyAllMethodsServlet extends org.apache.sling.api.servlets.SlingAllMethodsServlet {
+    @Override
+    protected void doPost(org.apache.sling.api.SlingHttpServletRequest request,
+                          org.apache.sling.api.SlingHttpServletResponse response) {
+        response.setStatus(201);
+    }
+}
+
+@Component(service = Servlet.class,
+        property = {"sling.servlet.resourceTypes=probe/components/dup-methods",
+                "sling.servlet.selectors=print",
+                "sling.servlet.extensions=html"})
+class ProbeDefaultMethodsServlet extends org.apache.sling.api.servlets.SlingSafeMethodsServlet {
+    @Override
+    protected void doGet(org.apache.sling.api.SlingHttpServletRequest request,
+                         org.apache.sling.api.SlingHttpServletResponse response) {
+        response.setStatus(200);
+    }
+}

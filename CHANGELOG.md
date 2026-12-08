@@ -155,10 +155,35 @@ All notable changes to this project are documented here. The format follows
   resolver picks one by bundle start order. The rule joined each list into one key and compared keys
   for equality, so the wider servlet never met the narrower one and the collision went unreported;
   deleting the byte-identical twin left the fixture silent with two servlets still claiming the same
-  endpoint. Pairs are now matched per dimension with set intersection (an omitted list is Sling's
-  default entry, so it does not overlap a named selector), a `service.ranking` difference still
-  resolves the pair, and the message names the shared selector/extension/method instead of claiming
-  the whole mapping is identical.
+  endpoint. Pairs are now matched per dimension with set intersection (an omitted selector/extension
+  list is Sling's registration without that URL segment, so it does not overlap a named selector), a
+  `service.ranking` difference still resolves the pair, and the message names the shared
+  selector/extension/method instead of claiming the whole mapping is identical.
+
+- **`AEM-DUP-001` models Sling's default for an omitted `sling.servlet.methods`.** The rule gave an
+  absent property its own empty entry, which intersected nothing, so a servlet declaring
+  `methods=GET` and one omitting the property at the same `service.ranking` were reported as two
+  distinct endpoints and `GATE PASSED` was printed for the exact half-declared pair the rule exists
+  for. Sling defaults an omitted `sling.servlet.methods` to **GET and HEAD** — the reference
+  documentation says so explicitly ("regardless of which methods are actually implemented/handled by
+  the servlet") and `ServletResourceProviderFactory.DEFAULT_SERVLET_METHODS` is the same set — so the
+  omission now intersects `{GET, HEAD}` and collides with a declared `GET` or `HEAD`. A declared `*`
+  is modelled as the one all-methods value, and extending `SlingAllMethodsServlet` changes nothing:
+  the registration's methods, not the class, decide. `sling.servlet.selectors`/`extensions` keep
+  their own default (the registration without that segment), because widening those to wildcards
+  would report the common `resourceTypes`-plus-`extensions` servlet against every selector-specific
+  one.
+
+- **`AEM-DUP-001` pairs path conflicts inside a `service.ranking` group, not with the bucket's first
+  servlet.** The rule noticed that *some* ranking in a path bucket was shared and then compared every
+  servlet after the first with `list.get(0)`, so a ranked override (`service.ranking=10`) beside a
+  servlet at the default `0` was reported as a duplicate of the ranking-10 servlet, with a message
+  asserting an "identical service.ranking (0)" that did not exist. Sling resolves a path by ranking,
+  so the pair cannot shadow anything and the finding was a false positive on the standard
+  override-an-out-of-the-box-servlet pattern — while burying the real equal-ranking pair among
+  equal-looking lines. Entries are now grouped by ranking and only groups with more than one member
+  report, which is the shape the resourceType half of the rule already used; the peer, its related
+  location and the key share the reported servlet's ranking.
 
 - **`--changed-only` is a report scope, not a parse scope.** Narrowing the parse to the changed
   files made the run answer questions about those files from a partial graph: a changed HTL template
