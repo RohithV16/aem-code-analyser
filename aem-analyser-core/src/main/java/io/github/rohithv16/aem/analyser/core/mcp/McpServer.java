@@ -95,7 +95,17 @@ public final class McpServer {
         log.accept("[INFO] mcp: serving " + tools.names().size() + " tools on stdio (protocol "
                 + PROTOCOL_VERSION + ")");
         String line;
+        boolean firstLine = true;
         while ((line = reader.readLine()) != null) {
+            if (firstLine) {
+                firstLine = false;
+                // A UTF-8 BOM is stream framing, not request content. Windows editors and some
+                // proxies emit one; without this the first initialize becomes a parse error and
+                // the host never gets past the handshake.
+                if (!line.isEmpty() && line.charAt(0) == '\uFEFF') {
+                    line = line.substring(1);
+                }
+            }
             if (line.isBlank()) {
                 // A blank line carries no request; answering it would emit a frame no client asked for.
                 continue;

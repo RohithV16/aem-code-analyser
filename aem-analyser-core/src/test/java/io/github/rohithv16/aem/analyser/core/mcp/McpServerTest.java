@@ -340,4 +340,34 @@ class McpServerTest {
         assertEquals(Set.of("explain_rule:id", "explain_finding:fingerprint"), required,
                 "the tools that reject a missing argument are the ones that mark it required");
     }
+
+    @Test
+    void aUtf8BomOnTheFirstLineDoesNotBreakTheHandshake() throws IOException {
+        // Windows/editor hosts may start the stream with a BOM; stripping it must not turn the
+        // first request into a parse error, which would lose initialize and every later frame.
+        List<JsonNode> frames = frames(serve("\uFEFF" + initialize(1, "2025-06-18")
+                + "\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"));
+
+        assertEquals(2, frames.size(), "the BOM is framing, not request content");
+        assertEquals("2025-06-18", frames.get(0).path("result").path("protocolVersion").asText());
+        assertEquals(2, frames.get(1).path("id").asInt());
+    }
+
+    @Test
+    void crlfFramingIsAccepted() throws IOException {
+        List<JsonNode> frames = frames(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\r\n"
+                + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\r\n"));
+
+        assertEquals(List.of(1, 2), List.of(frames.get(0).path("id").asInt(), frames.get(1).path("id").asInt()));
+    }
+
+    @Test
+    void aTruncatedFinalFrameIsAnsweredAsAParseErrorNotACrash() throws IOException {
+        List<JsonNode> frames = frames(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+                + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"pin"));
+
+        assertEquals(2, frames.size(), frames.toString());
+        assertEquals(McpServer.PARSE_ERROR, frames.get(1).path("error").path("code").asInt());
+        assertTrue(frames.get(1).path("id").isNull());
+    }
 }
