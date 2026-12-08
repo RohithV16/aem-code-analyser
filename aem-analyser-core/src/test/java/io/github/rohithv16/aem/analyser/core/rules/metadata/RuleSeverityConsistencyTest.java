@@ -29,15 +29,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Severity is one contract with four published faces: the finding an evaluator emits, the catalogue
- * ({@code --list-rules}, {@code --explain}), the SARIF rule metadata and the generated reference
- * page. They drifted apart for AEM-CLOUD-009 and AEM-CLOUD-010 (#125): the findings were ERROR
- * while every catalogue surface published WARNING, because the level was written once per surface
- * instead of once per rule.
+ * Severity and type are one contract with four published faces: the finding an evaluator emits, the
+ * catalogue ({@code --list-rules}, {@code --explain}), the SARIF rule metadata and the generated
+ * reference page. They drifted apart three times (#125 AEM-CLOUD-009/010 emitted ERROR while every
+ * catalogue surface published WARNING; #133 AEM-SEC-002 was a security alert for SARIF and a code
+ * smell for Sonar), because the level was written once per surface instead of once per rule.
  *
  * <p>This test walks every registered rule and every finding the rule produces on the deliberate
  * defects in {@code validation/probes}. A rule whose evaluator names a severity the catalogue does
- * not declare fails here — whether the difference is a display bug or an unnoticed gate change.
+ * not declare fails here, whether the difference is a display bug or an intentional-looking
+ * literal — which is the only way to catch the next one before a pipeline does.
  */
 class RuleSeverityConsistencyTest {
 
@@ -52,7 +53,7 @@ class RuleSeverityConsistencyTest {
                 AnalysisContext.builder(PROBES).enableSonar(false).build());
     }
 
-    /** SARIF levels are the wire form of the model severity. */
+    /** SARIF levels are the wire form of the model severity; the exporter's own mapping. */
     private static String sarifLevel(Severity severity) {
         return switch (severity) {
             case ERROR -> "error";
@@ -145,8 +146,28 @@ class RuleSeverityConsistencyTest {
     }
 
     /**
-     * A declared narrowing is not dead weight: it must be visible through both catalogue views and
-     * must differ from the rule's own level (the enum rejects a no-op declaration at construction).
+     * #133: a rule the SARIF catalogue ranks with a security severity is a vulnerability for every
+     * consumer. SonarQube counts only VULNERABILITY issues toward the Security Rating, so a
+     * security-ranked rule typed CODE_SMELL makes the same finding a critical alert in GitHub and a
+     * maintainability smell in Sonar.
+     */
+    @Test
+    void everySecurityRankedRuleIsAVulnerability() {
+        List<String> wrong = new ArrayList<>();
+        for (RuleDescriptor descriptor : RuleRegistry.all()) {
+            if (descriptor.securityRanked() && descriptor.type() != RuleType.VULNERABILITY) {
+                wrong.add(descriptor.id() + "=" + descriptor.type());
+            }
+        }
+        assertTrue(wrong.isEmpty(),
+                "a rule with a SARIF security-severity must be a Sonar VULNERABILITY: " + wrong);
+        assertEquals(RuleType.VULNERABILITY, RuleRegistry.forRule(RuleId.AEM_SEC_002).type(),
+                "open redirect / SSRF is a vulnerability, not a code smell");
+    }
+
+    /**
+     * A declared narrowing is not dead weight: it must actually apply to its subtype and must differ
+     * from the rule's own level (the catalogue rejects a no-op declaration at construction time).
      */
     @Test
     void everyDeclaredSubtypeNarrowingIsVisibleThroughBothCatalogueViews() {

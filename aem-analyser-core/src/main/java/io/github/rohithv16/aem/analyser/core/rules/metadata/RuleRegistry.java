@@ -80,7 +80,7 @@ public final class RuleRegistry {
                  AEM_WF_001 -> RuleType.BUG;
             case AEM_DEAD_006 -> RuleType.BUG;
             case AEM_QUAL_007 -> RuleType.BUG;
-            case AEM_QUAL_005, AEM_CLOUD_001, AEM_SEC_001 -> RuleType.VULNERABILITY;
+            case AEM_QUAL_005, AEM_CLOUD_001, AEM_SEC_001, AEM_SEC_002 -> RuleType.VULNERABILITY;
             case AEM_QUAL_003 -> RuleType.SECURITY_HOTSPOT;
             default -> RuleType.CODE_SMELL;
         };

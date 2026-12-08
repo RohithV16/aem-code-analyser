@@ -137,6 +137,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **AEM-SEC-002 is a VULNERABILITY, not a code smell.** The rule already carried `security` tags,
+  CWE-601/CWE-918 and SARIF `security-severity: 8.0`, but its `RuleType` fell through to
+  `CODE_SMELL`, so `--explain` and the Sonar generic-issue import filed an open redirect / SSRF as
+  a maintainability smell (MAJOR) while GitHub code scanning saw a critical security alert.
+  SonarQube counts only VULNERABILITY issues toward the Security Rating, so a team gating in Sonar
+  never moved when the rule fired. A rule with a SARIF security severity is now required to be
+  typed VULNERABILITY by `RuleSeverityConsistencyTest`.
+
 - **`--list-rules` no longer applies a retired id's severity to its replacement.** A project whose
   `.aem-analyser.yml` still named AEM-QUAL-006 with a severity saw AEM-QUAL-004 listed as
   `WARNING*` while `--explain` and the gate kept ERROR, because the catalogue resolved severity
