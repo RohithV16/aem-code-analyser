@@ -670,6 +670,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         // The committed gate is a default layer: it must be resolved before the flags are validated
         // or the formats chosen, so a run with no flags behaves exactly like the pipeline's.
         applyConfigGate(config.gate(), effective.source());
+        applyOutputExtensionFormat();
         List<ReportFormat> reportFormats = parseFormats();
         // Validated before the scan: an unknown --group-by is a usage error, not a post-analysis one.
         ConsoleGroupBy consoleGroupBy = consoleGroupBy();
@@ -1714,6 +1715,35 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     /** Extensions a {@code -o} path may carry to be read as a file rather than a directory. */
     private static final Set<String> REPORT_FILE_EXTENSIONS =
             Set.of("sarif", "json", "html", "htm", "txt", "log", "xml");
+
+    /**
+     * Adds the format implied by an {@code -o} file extension, so the example {@code --help} prints
+     * ({@code -o out/aem.sarif}) writes the SARIF report instead of silently writing only the HTML
+     * dashboard. It is an addition: an explicitly requested format still runs, and the format set is
+     * never replaced.
+     */
+    private void applyOutputExtensionFormat() {
+        if (outputDirectory == null || !looksLikeReportFile(outputDirectory)) {
+            return;
+        }
+        ReportFormat implied = switch (extensionOf(outputDirectory)) {
+            case "sarif" -> ReportFormat.SARIF;
+            case "json" -> ReportFormat.JSON;
+            case "xml" -> ReportFormat.JUNIT;
+            case "txt", "log" -> ReportFormat.TEXT;
+            case "html", "htm" -> ReportFormat.HTML;
+            default -> null;
+        };
+        if (implied == null
+                || formats.stream().anyMatch(format -> format != null
+                        && implied.name().equalsIgnoreCase(format.strip()))) {
+            return;
+        }
+        List<String> merged = new ArrayList<>(formats);
+        merged.add(implied.name());
+        formats = merged;
+        progress("[INFO] Output " + outputDirectory + " selects the " + implied + " report format.");
+    }
 
     /** True when an output path names a file: an existing file, or a known report extension. */
     static boolean looksLikeReportFile(Path path) {
