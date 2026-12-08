@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -92,33 +93,46 @@ public final class AemDup001Rule implements RuleEvaluator {
         return violations;
     }
 
-    /** Reports every servlet that contends for the same registered path at an identical ranking. */
+    /**
+     * Reports every servlet that contends for the same registered path at an identical ranking.
+     *
+     * <p>A ranking difference is not a conflict: the higher ranking wins the path outright, so a
+     * ranked override next to a servlet at the default {@code 0} is a legitimate registration. The
+     * peer must therefore come from the same ranking group as the reported servlet — pairing a
+     * ranking-0 servlet with the bucket's first servlet at rank 10 claimed a ranking equality that
+     * does not exist and failed the gate on a servlet nothing shadows.
+     */
     private void collectPathConflicts(RuleContext context,
                                       Map<String, List<ServletRegistration>> registrations,
                                       List<Violation> violations) {
         for (Map.Entry<String, List<ServletRegistration>> entry : registrations.entrySet()) {
-            List<ServletRegistration> list = entry.getValue();
-            if (list.size() <= 1 || !hasRankingConflict(list)) {
-                continue;
+            Map<Integer, List<ServletRegistration>> byRanking = new LinkedHashMap<>();
+            for (ServletRegistration registration : entry.getValue()) {
+                byRanking.computeIfAbsent(registration.ranking, key -> new ArrayList<>()).add(registration);
             }
-            ServletRegistration first = list.get(0);
-            for (int i = 1; i < list.size(); i++) {
-                ServletRegistration other = list.get(i);
-                violations.add(new Violation(
-                        RuleId.AEM_DUP_001.id(),
-                        RuleId.AEM_DUP_001.defaultLevel(),
-                        "DUPLICATE_SERVLET_PATH",
-                        String.format(
-                                "Servlet '%s' conflicts with '%s': both claim sling.servlet.paths = '%s'"
-                                        + " with identical service.ranking (%d).",
-                                other.component.getComponentClassFqn(),
-                                first.component.getComponentClassFqn(), entry.getKey(), other.ranking),
-                        relativePath(context, other.component.getFilePath()),
-                        new TextRegion(other.component.getSourceLocation().line(), 1,
-                                other.component.getSourceLocation().line(), 1),
-                        entry.getKey(),
-                        "Differentiate servlet paths or assign explicit service.ranking to define precedence.",
-                        List.of(relatedLocation(context, first))));
+            for (List<ServletRegistration> group : byRanking.values()) {
+                if (group.size() <= 1) {
+                    continue;
+                }
+                ServletRegistration first = group.get(0);
+                for (int i = 1; i < group.size(); i++) {
+                    ServletRegistration other = group.get(i);
+                    violations.add(new Violation(
+                            RuleId.AEM_DUP_001.id(),
+                            RuleId.AEM_DUP_001.defaultLevel(),
+                            "DUPLICATE_SERVLET_PATH",
+                            String.format(
+                                    "Servlet '%s' conflicts with '%s': both claim sling.servlet.paths = '%s'"
+                                            + " with identical service.ranking (%d).",
+                                    other.component.getComponentClassFqn(),
+                                    first.component.getComponentClassFqn(), entry.getKey(), other.ranking),
+                            relativePath(context, other.component.getFilePath()),
+                            new TextRegion(other.component.getSourceLocation().line(), 1,
+                                    other.component.getSourceLocation().line(), 1),
+                            entry.getKey(),
+                            "Differentiate servlet paths or assign explicit service.ranking to define precedence.",
+                            List.of(relatedLocation(context, first))));
+                }
             }
         }
     }
@@ -193,17 +207,6 @@ public final class AemDup001Rule implements RuleEvaluator {
         return component.getSuperClass()
                 .map(sc -> sc.contains("SlingSafeMethodsServlet") || sc.contains("SlingAllMethodsServlet") || sc.contains("HttpServlet"))
                 .orElse(false);
-    }
-
-    private boolean hasRankingConflict(List<ServletRegistration> list) {
-        // Group by ranking and report a conflict when ANY ranking is shared. Comparing only against
-        // list.get(0) missed the common "ranked override + two accidental duplicates" shape and made
-        // the result depend on discovery order.
-        Map<Integer, Integer> counts = new HashMap<>();
-        for (ServletRegistration registration : list) {
-            counts.merge(registration.ranking, 1, Integer::sum);
-        }
-        return counts.values().stream().anyMatch(count -> count > 1);
     }
 
     private ServletRegistration parseServletRegistration(OSGiComponentNode component) {

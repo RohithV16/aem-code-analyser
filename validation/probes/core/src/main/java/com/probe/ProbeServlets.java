@@ -85,3 +85,45 @@ class ProbeOmittedMethodsServlet implements Servlet {
     public String getServletInfo() { return "probe-omitted-methods"; }
     public void destroy() { }
 }
+
+// AEM-DUP-001, ranking shape: the same path at rankings 10 / 0 / 10. Sling resolves a path by
+// service.ranking, so only the two rank-10 servlets shadow each other; the rank-0 servlet is the
+// sole claimant of its ranking and must not be reported.
+@Component(service = Servlet.class, property = {
+        "sling.servlet.paths=/bin/probe/ranked",
+        "service.ranking=10"})
+class ProbeRankTenFirstServlet implements Servlet {
+    public void init(javax.servlet.ServletConfig config) { }
+    public javax.servlet.ServletConfig getServletConfig() { return null; }
+    public void service(javax.servlet.ServletRequest req, javax.servlet.ServletResponse res) {
+        res.setContentType("application/json");
+    }
+    public String getServletInfo() { return "probe-rank-ten-first"; }
+    public void destroy() { }
+}
+
+@Component(service = Servlet.class, property = {
+        "sling.servlet.paths=/bin/probe/ranked",
+        "service.ranking=0"})
+class ProbeDefaultRankServlet implements Servlet {
+    public void init(javax.servlet.ServletConfig config) { }
+    public javax.servlet.ServletConfig getServletConfig() { return null; }
+    public void service(javax.servlet.ServletRequest req, javax.servlet.ServletResponse res) {
+        res.setContentType("text/csv");
+    }
+    public String getServletInfo() { return "probe-default-rank"; }
+    public void destroy() { }
+}
+
+@Component(service = Servlet.class, property = {
+        "sling.servlet.paths=/bin/probe/ranked",
+        "service.ranking=10"})
+class ProbeRankTenSecondServlet implements Servlet {
+    public void init(javax.servlet.ServletConfig config) { }
+    public javax.servlet.ServletConfig getServletConfig() { return null; }
+    public void service(javax.servlet.ServletRequest req, javax.servlet.ServletResponse res) {
+        res.setContentType("application/xml");
+    }
+    public String getServletInfo() { return "probe-rank-ten-second"; }
+    public void destroy() { }
+}

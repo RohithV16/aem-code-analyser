@@ -174,6 +174,17 @@ All notable changes to this project are documented here. The format follows
   would report the common `resourceTypes`-plus-`extensions` servlet against every selector-specific
   one.
 
+- **`AEM-DUP-001` pairs path conflicts inside a `service.ranking` group, not with the bucket's first
+  servlet.** The rule noticed that *some* ranking in a path bucket was shared and then compared every
+  servlet after the first with `list.get(0)`, so a ranked override (`service.ranking=10`) beside a
+  servlet at the default `0` was reported as a duplicate of the ranking-10 servlet, with a message
+  asserting an "identical service.ranking (0)" that did not exist. Sling resolves a path by ranking,
+  so the pair cannot shadow anything and the finding was a false positive on the standard
+  override-an-out-of-the-box-servlet pattern — while burying the real equal-ranking pair among
+  equal-looking lines. Entries are now grouped by ranking and only groups with more than one member
+  report, which is the shape the resourceType half of the rule already used; the peer, its related
+  location and the key share the reported servlet's ranking.
+
 - **`--changed-only` is a report scope, not a parse scope.** Narrowing the parse to the changed
   files made the run answer questions about those files from a partial graph: a changed HTL template
   that references a model in an unchanged Java file was reported as referencing a class that does

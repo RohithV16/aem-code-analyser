@@ -103,6 +103,51 @@ class DuplicateRulesTest {
     }
 
     @Test
+    void testAemDup001_pathConflictPairingRespectsServiceRanking() {
+        // Rankings 10 / 0 / 10 on one path: only the two rank-10 servlets shadow each other, because
+        // Sling resolves the path by ranking. The rank-0 servlet is not shadowed by anything.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.RankTenA", 10, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=10")),
+                servlet("com.example.RankZeroB", 20, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=0")),
+                servlet("com.example.RankTenC", 30, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=10"))));
+
+        assertEquals(1, violations.size(), () -> "Only the equal-ranking pair collides: " + violations);
+        Violation violation = violations.get(0);
+        assertEquals("DUPLICATE_SERVLET_PATH", violation.subtype());
+        assertEquals("RankTenC.java", Path.of(violation.filePath()).getFileName().toString(),
+                () -> "The report must point at the second rank-10 servlet: " + violation.filePath());
+        assertTrue(violation.message().contains("'com.example.RankTenA'"),
+                () -> "The peer must be the other rank-10 servlet: " + violation.message());
+        assertTrue(violation.message().contains("identical service.ranking (10)."),
+                () -> "The named ranking must be the shared one: " + violation.message());
+        assertEquals(1, violation.relatedLocations().size());
+        assertTrue(violation.relatedLocations().get(0).filePath().endsWith("RankTenA.java"),
+                () -> "The related location must be the rank-10 peer: "
+                        + violation.relatedLocations().get(0).filePath());
+    }
+
+    @Test
+    void testAemDup001_rankedOverrideDoesNotConflictWithTheDefaultRanking() {
+        // A ranked override (service.ranking=10) beside a default-ranked servlet is a legitimate,
+        // unambiguous registration: Sling picks the higher ranking and there is nothing to fix.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.RankedOverride", 10, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=10")),
+                servlet("com.example.DefaultRank", 20, Set.of(
+                        "sling.servlet.paths=/bin/acme/data"))));
+
+        assertTrue(violations.isEmpty(),
+                () -> "A ranking difference resolves the path conflict: " + violations);
+    }
+
+    @Test
     void testAemDup001_defaultSelectorDoesNotCollideWithNamedSelector() {
         // An omitted selector list is Sling's registration without a selector segment, not a wildcard:
         // ServletResourceProviderFactory.addByType maps an empty list to a single null entry that adds
