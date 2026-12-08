@@ -158,6 +158,32 @@ All notable changes to this project are documented here. The format follows
   (a CI matrix, an IDE run beside `mvn verify`) could interleave into the same temp name and move a
   half-written entry into place. Temp names are now unique per writer (pid + sequence) and a full
   run's prune sweeps abandoned ones (older than a minute, so a live writer's file is left alone).
+- **JUnit test cases keep one identity per finding.** A JUnit consumer keys a test by
+  (testsuite, classname, name); GitLab stores cases in a hash keyed by
+  `"#{suite_name}_#{classname}_#{name}"`. Two findings of one rule on the same line — the two
+  duplicate-vhost findings in `validation/probes`, two bad embeds on one `pom.xml` line — emitted the
+  same `classname`/`name`, so the second replaced the first and the test tab showed 82 tests for a
+  suite that declared 84. The second and later occurrence of a `(rule, file, line)` triple is now
+  named `file:line #2`, `#3`…, which keeps the documented `file:line` name for the common case and
+  makes the declared count reachable.
+
+- **The dashboard's tab fallback is JavaScript again.** `activateTab()` tested an unknown tab id
+  with `if (!'tab-violations'.equals(id))` — a Java call in the inline script. A browser throws
+  `TypeError: "tab-violations".equals is not a function`, so `restoreFromHash()` aborted and the
+  filters, sort and the "N of M findings shown" counter were never applied for any `#tab=` value that
+  is not one of the six ids (a stale link, a typo, a hand-edited URL). It now compares with `!==`, and
+  a test lints the inline script for Java-only method calls.
+
+- **The Sonar report declares its rules.** SonarQube 10.8 and later read a generic issue report as a
+  `{rules, issues}` document: `ExternalIssueReportValidator` rejects an issue whose `ruleId` is not in
+  `rules` ("rule with 'X' not present") and throws `Deprecated 'severity' field found` when an issue
+  repeats `engineId`, `severity` or `type`. The exporter emitted the old issues-only shape, so every
+  scan imported it through the deprecated path and logged "External issues were imported with a
+  deprecated format which will be removed soon", with no rule name or description for any finding. It
+  now emits one `rules[]` entry per rule that raised an issue (id, name, description, engineId, type,
+  severity) and leaves those fields off the issues. Sonar keeps severity on the rule, so a rule whose
+  findings escalate (AEM-CLOUD-009/010 are ERROR on some findings and WARNING on others) declares the
+  worst level seen in the run rather than hiding the escalation.
 
 - **AEM-PERF-004 reads the query as written, not as spelled.** The query text may now live in a
   `static final` constant, a local `String` or a `+` concatenation of those (a request parameter still

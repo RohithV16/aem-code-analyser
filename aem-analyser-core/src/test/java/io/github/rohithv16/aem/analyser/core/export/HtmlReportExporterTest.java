@@ -436,4 +436,38 @@ class HtmlReportExporterTest {
         assertTrue(html.contains("data-message=\"quote &quot; and &lt;tag&gt;\""), html);
         assertTrue(html.contains("data-remediation=\"fix &quot;it&quot;\""), html);
     }
+
+    /**
+     * The dashboard ships its own script, so every line in it has to be JavaScript. A Java-style
+     * {@code string.equals(x)} reads as valid enough to survive review but throws
+     * {@code TypeError: "x".equals is not a function} in the browser; in {@code restoreFromHash()}
+     * that aborts tab restoration and the result counter for any URL whose {@code #tab=} value is
+     * not one of the six known ids.
+     */
+    @Test
+    void inlineScriptIsJavaScriptNotJava() {
+        AnalysisReport report = new AnalysisReport(Path.of("/workspace/project"), Map.of(),
+                List.of(violation("AEM-DEAD-001", "message", 1)), 10);
+
+        String html = new HtmlReportExporter().generateHtml(report);
+
+        StringBuilder script = new StringBuilder();
+        int from = 0;
+        while (true) {
+            int open = html.indexOf("<script>", from);
+            if (open < 0) {
+                break;
+            }
+            int close = html.indexOf("</script>", open);
+            script.append(html, open, close);
+            from = close;
+        }
+        assertFalse(script.isEmpty(), "the dashboard must ship its script inline");
+        for (String javaOnly : List.of(".equals(", ".length()", ".size()")) {
+            assertFalse(script.toString().contains(javaOnly),
+                    "a Java method call cannot run in the browser: " + javaOnly);
+        }
+        assertTrue(script.toString().contains("if (id !== 'tab-violations')"),
+                "an unknown #tab= value must fall back to the violations tab");
+    }
 }
