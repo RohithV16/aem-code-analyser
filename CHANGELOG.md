@@ -138,6 +138,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **JUnit test cases keep one identity per finding.** A JUnit consumer keys a test by
+  (testsuite, classname, name); GitLab stores cases in a hash keyed by
+  `"#{suite_name}_#{classname}_#{name}"`. Two findings of one rule on the same line — the two
+  duplicate-vhost findings in `validation/probes`, two bad embeds on one `pom.xml` line — emitted the
+  same `classname`/`name`, so the second replaced the first and the test tab showed 82 tests for a
+  suite that declared 84. The second and later occurrence of a `(rule, file, line)` triple is now
+  named `file:line #2`, `#3`…, which keeps the documented `file:line` name for the common case and
+  makes the declared count reachable.
+
 - **The dashboard's tab fallback is JavaScript again.** `activateTab()` tested an unknown tab id
   with `if (!'tab-violations'.equals(id))` — a Java call in the inline script. A browser throws
   `TypeError: "tab-violations".equals is not a function`, so `restoreFromHash()` aborted and the
