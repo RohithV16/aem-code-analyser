@@ -138,6 +138,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`AEM-DUP-001` compares registration tuples by intersection, not by string equality.** Sling
+  treats `sling.servlet.selectors`, `extensions` and `methods` as sets of alternatives, so a servlet
+  registered for `{a,b}` and one registered for `{b}` both serve `resourceType.b.html` and the
+  resolver picks one by bundle start order. The rule joined each list into one key and compared keys
+  for equality, so the wider servlet never met the narrower one and the collision went unreported;
+  deleting the byte-identical twin left the fixture silent with two servlets still claiming the same
+  endpoint. Pairs are now matched per dimension with set intersection (an omitted list is Sling's
+  default entry, so it does not overlap a named selector), a `service.ranking` difference still
+  resolves the pair, and the message names the shared selector/extension/method instead of claiming
+  the whole mapping is identical.
+
 - **`--changed-only` is a report scope, not a parse scope.** Narrowing the parse to the changed
   files made the run answer questions about those files from a partial graph: a changed HTL template
   that references a model in an unchanged Java file was reported as referencing a class that does
