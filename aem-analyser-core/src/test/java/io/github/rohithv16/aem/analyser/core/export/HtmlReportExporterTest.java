@@ -507,6 +507,51 @@ class HtmlReportExporterTest {
         assertEquals(1, selected, "exactly one tab is selected");
     }
 
+    /**
+     * Every tone pair the chips, keys and muted text use has to clear WCAG AA (4.5:1) in both
+     * themes. Derived from the shipped stylesheet, so a palette edit cannot quietly fail it.
+     */
+    @Test
+    void toneColoursMeetWcagAaInBothThemes() {
+        String html = reportWithOneFinding();
+        String styles = html.substring(html.indexOf("<style>") + 7, html.indexOf("</style>"));
+        Map<String, String> light = cssVars(styles, ":root");
+        Map<String, String> dark = cssVars(styles, "[data-theme=\"dark\"]");
+
+        for (Map.Entry<String, Map<String, String>> theme : Map.of("light", light, "dark", dark).entrySet()) {
+            Map<String, String> vars = theme.getValue();
+            assertFalse(vars.isEmpty(), theme.getKey() + " palette must be parseable");
+            for (String[] pair : new String[][] {
+                    {"muted", "surface"}, {"muted", "paper"}, {"ink", "paper"}, {"ink-2", "surface"},
+                    {"accent", "surface"}, {"err", "err-soft"}, {"warn", "warn-soft"},
+                    {"info", "info-soft"}, {"ok", "ok-soft"}}) {
+                double ratio = contrast(vars.get(pair[0]), vars.get(pair[1]));
+                assertTrue(ratio >= 4.5, theme.getKey() + ": " + pair[0] + " on " + pair[1]
+                        + " is " + String.format(Locale.ROOT, "%.2f", ratio) + ":1, below AA 4.5:1");
+            }
+        }
+    }
+
+    /**
+     * The permalink affordance and the selected chip's count used to be faded with opacity, which
+     * took them to 2.4:1 and 1.8:1. Opacity on text cannot be tuned into contrast; the colours are
+     * now opaque, and the group-count badge no longer prints paper on line-strong (1.5:1).
+     */
+    @Test
+    void mutedControlsAreNotFadedBelowContrast() {
+        String html = reportWithOneFinding();
+        String styles = html.substring(html.indexOf("<style>") + 7, html.indexOf("</style>"));
+
+        assertFalse(styles.contains(".permalink {") && styles.contains("opacity: .6"),
+                "the finding permalink must not fade its own text");
+        assertFalse(styles.contains(".chip.is-active span { color: inherit; opacity: .7"),
+                "the selected chip's count must stay above 4.5:1");
+        assertTrue(styles.contains(".chip.is-active span { color: inherit; font-weight: 600; }"), styles);
+        assertFalse(styles.contains("background: var(--line-strong); color: var(--paper)"),
+                "paper on line-strong is 1.5:1");
+        assertTrue(styles.contains("background: var(--ink-2); color: var(--paper)"), styles);
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String reportWithOneFinding() {

@@ -1163,7 +1163,7 @@ public final class HtmlReportExporter implements ReportExporter {
             .chip span { color: var(--muted); }
             .chip:hover { border-color: var(--ink-2); color: var(--ink); }
             .chip.is-active { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-            .chip.is-active span { color: inherit; opacity: .7; }
+            .chip.is-active span { color: inherit; font-weight: 600; }
             .field { display: flex; align-items: center; gap: .3rem; font-size: .76rem; color: var(--muted); }
             .field select { font: inherit; font-size: .76rem; color: var(--ink); background: var(--surface);
                             border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
@@ -1202,9 +1202,8 @@ public final class HtmlReportExporter implements ReportExporter {
             .pill--info { color: var(--info); background: var(--info-soft); border-color: var(--info); }
             .rule-code { font-size: .76rem; color: var(--accent); text-decoration: none; }
             .rule-code:hover { text-decoration: underline; }
-            .permalink { margin-left: .3rem; font-size: .72rem; color: var(--muted); text-decoration: none;
-                         opacity: .6; }
-            .permalink:hover { opacity: 1; color: var(--accent); }
+            .permalink { margin-left: .3rem; font-size: .72rem; color: var(--muted); text-decoration: none; }
+            .permalink:hover { color: var(--accent); text-decoration: underline; }
             .loc { font-size: .76rem; color: var(--ink-2); word-break: break-word; }
             .finding { margin: 0 0 .3rem; font-weight: 500; }
             .fix { margin: 0 0 .3rem; font-size: .8rem; color: var(--ink-2); background: var(--surface-2);
@@ -1218,7 +1217,7 @@ public final class HtmlReportExporter implements ReportExporter {
             tr.group-row td { background: var(--surface-2); font-family: var(--mono); font-size: .68rem;
                               letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
             .group-count { margin-left: .4rem; padding: 0 .4rem; border-radius: 999px;
-                           background: var(--line-strong); color: var(--paper); font-size: .62rem; }
+                           background: var(--ink-2); color: var(--paper); font-size: .62rem; }
             .empty-row td { padding: 0; }
             .empty { display: flex; gap: .7rem; align-items: flex-start; padding: 1.1rem 1rem;
                      font-size: .86rem; color: var(--ink-2); }
