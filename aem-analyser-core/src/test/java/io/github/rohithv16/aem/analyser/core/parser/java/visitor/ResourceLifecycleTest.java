@@ -415,4 +415,274 @@ class ResourceLifecycleTest {
         assertEquals(0, sessions(findings),
                 () -> "The placeholder declaration does not break ownership: " + findings);
     }
+
+    // ── #142: field owned by the component, released in @Deactivate ─────────────────────────────
+    //
+    // A component-lifetime resolver cannot be closed in a block: @Activate stores it in a field and
+    // @Deactivate releases it. The matched pair below keeps the release rules intact — a helper, a
+    // local, a request path, a forgotten close and a skipped close all still report.
+
+    private static final String DEACTIVATE_CLOSE = """
+                @Deactivate
+                protected void deactivate() {
+                    if (longLived != null && longLived.isLive()) {
+                        longLived.close();
+                    }
+                }
+            }
+            """;
+
+    @Test
+    void resolverAcquiredInActivateAndClosedInDeactivateIsSilent() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+                """ + DEACTIVATE_CLOSE);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void thisQualifiedFieldClosedInDeactivateIsSilent() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        this.longLived.close();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void fieldAcquiredOnAnActivationPathAndClosedInDeactivateIsSilent() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        init();
+                    }
+
+                    private void init() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        if (longLived != null) {
+                            longLived.close();
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void fieldPopulatedByAnUncalledSetupMethodAndClosedInDeactivateIsSilent() {
+        // The portfolio probe shape: no @Activate, a setup method the container (or a test) drives.
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver held;
+
+                    public void open() throws Exception {
+                        held = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void close() {
+                        if (held != null) {
+                            held.close();
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void sessionFieldLoggedOutInDeactivateIsSilent() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private Repository repository;
+                    private Session session;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        session = repository.loginService("acme-read", null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        if (session != null && session.isLive()) {
+                            session.logout();
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(0, sessions(findings), () -> "A lifecycle-owned session is logged out at teardown: " + findings);
+    }
+
+    @Test
+    void resolverFieldForgottenByDeactivateIsALeak() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        longLived = null;
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void resolverFieldClosedOnlyInHelperIsALeak() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        release();
+                    }
+
+                    void release() {
+                        longLived.close();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void localShadowingAFieldClosedInDeactivateIsALeak() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver held;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        ResourceResolver held = factory.getServiceResourceResolver(null);
+                        held.commit();
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        held.close();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void fieldPopulatedFromARequestPathIsALeak() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    public String render() throws Exception {
+                        open();
+                        return String.valueOf(longLived.getResource("/content"));
+                    }
+
+                    private void open() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        longLived.close();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void closeSkippedByEarlyReturnInDeactivateIsALeak() {
+        List<ResourceLeakFinding> findings = leaks("""
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Deactivate;
+                class Service {
+                    private ResourceResolverFactory factory;
+                    private ResourceResolver longLived;
+
+                    @Activate
+                    protected void activate() throws Exception {
+                        longLived = factory.getServiceResourceResolver(null);
+                    }
+
+                    @Deactivate
+                    protected void deactivate() {
+                        if (Boolean.getBoolean("skip")) {
+                            return;
+                        }
+                        longLived.close();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
 }
