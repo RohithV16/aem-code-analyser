@@ -13,6 +13,7 @@ description: Install AEM Code Analyser from Maven Central or as a CLI jar, run y
       <li><a href="#run">1 · Run your first scan</a></li>
       <li><a href="#read">2 · Read the results</a></li>
       <li><a href="#build">3 · Add it to the build</a></li>
+      <li><a href="#one-verdict">One verdict, three entry points</a></li>
       <li><a href="#gate">4 · Gate a pull request</a></li>
       <li><a href="#ci">5 · Run it in CI</a></li>
       <li><a href="#tune">6 · Tune it</a></li>
@@ -146,21 +147,32 @@ aem-analyser --version</code></pre>
         <li>
           <h3>Confirm it worked</h3>
           <p>
-            The console ends with a total, an execution time and a verdict. Anything other than
-            <code>Total Violations: 0</code> on a first run is normal — a mature project usually has
-            findings:
+            The console report opens with the verdict, the counts and the elapsed time, and ends with
+            the same verdict sentence. Anything other than <code>Total Violations: 0</code> on a first
+            run is normal — a mature project usually has findings. This is the output of the
+            four-module fixture in this repository, so the counts match
+            <a href="{{ site.baseurl }}/verify/">the verification walkthrough</a>:
           </p>
           <div class="code">
-            <div class="code__bar"><span class="code__label">console output (tail)</span></div>
+            <div class="code__bar"><span class="code__label">console output · head</span></div>
+<pre><code>================================================================================
+ AEM CODE ANALYSER — GATE FAILED
+ 4 error-severity findings detected.
+ Total Violations: 10 (4 Errors, 5 Warnings, 1 Info) · 0.7 s · 4 modules
+ Hotspots: bundle/src/main/java/com/acme/servlet/ThreeServlet.java (2)  bundle/src/main/java/com/acme/servlet/TwoServlet.java (2)  bundle/src/main/java/com/acme/servlet/OneServlet.java (1)
+ Project Root: /path/to/aem-code-analyser/validation/reactor
+================================================================================</code></pre>
+          </div>
+          <div class="code">
+            <div class="code__bar"><span class="code__label">console output · tail</span></div>
 <pre><code>--------------------------------------------------------------------------------
- Total Violations: 10 (4 Errors, 5 Warnings, 1 Infos)
- Execution Time: 0.526 s
-================================================================================
 GATE FAILED: 4 error-severity findings detected.
 ================================================================================</code></pre>
           </div>
           <p class="muted">
-            A run with no findings ends with <code>GATE PASSED</code>. The verdict reflects the
+            The duration and the project root are machine-specific; the counts and the verdict are
+            not. A run with no findings reports <code>GATE PASSED</code> in the header and ends with
+            <code>GATE PASSED: no cross-boundary dead code detected.</code> The verdict reflects the
             default gate: any ERROR-severity finding fails it.
           </p>
         </li>
@@ -204,7 +216,7 @@ start target\aem-analyser\aem-analyser-report.html     # Windows</code></pre>
       </div>
 
       <p>
-        A real example, generated from the three-module fixture committed in this repository:
+        A real example, generated from the four-module fixture committed in this repository:
         <a href="{{ site.baseurl }}/demo/">the validation reactor report</a>.
         It is produced by the current build of the site, so its header shows the version that
         generated it; the Maven coordinates above are the latest release.
@@ -273,6 +285,101 @@ start target\aem-analyser\aem-analyser-report.html     # Windows</code></pre>
         <code>target/aem-analyser/aem-analyser-report.html</code>.
         The <code>report</code> goal never fails the build.
       </p>
+
+      <h3>Gradle</h3>
+      <p>
+        The same analysis is a cacheable Gradle task: the plugin
+        <code>io.github.rohithv16.aem-analyser</code> registers <code>aemAnalyserCheck</code> and wires
+        it into <code>check</code> when the project has that lifecycle task (<code>java</code> or
+        <code>base</code>). It drives the analyser in-process, so the project tree is a declared input
+        and the reports are declared outputs.
+      </p>
+      <p>
+        The plugin ships from <strong>1.1.0</strong> and is published to GitHub Packages — not Maven
+        Central — and that registry authenticates every read. Put a token with
+        <code>read:packages</code> in <code>~/.gradle/gradle.properties</code>, then declare the
+        repository where the plugin marker resolves:
+      </p>
+      <div class="code">
+        <div class="code__bar"><span class="code__label">~/.gradle/gradle.properties</span></div>
+<pre><code>gpr.user=your-github-user
+gpr.key=ghp_your_token_with_read_packages</code></pre>
+      </div>
+      <div class="code">
+        <div class="code__bar"><span class="code__label">settings.gradle.kts</span></div>
+<pre><code>pluginManagement {
+    repositories {
+        maven {
+            url = uri("https://maven.pkg.github.com/RohithV16/aem-code-analyser")
+            credentials {
+                username = providers.gradleProperty("gpr.user").get()
+                password = providers.gradleProperty("gpr.key").get()
+            }
+        }
+        gradlePluginPortal()
+    }
+}</code></pre>
+      </div>
+      <p>Apply the plugin once, at the root project, and set the knobs in the same block:</p>
+      <div class="code">
+        <div class="code__bar"><span class="code__label">build.gradle.kts</span></div>
+<pre><code>plugins {
+    java
+    id("io.github.rohithv16.aem-analyser") version "1.1.0"
+}
+
+aemAnalyser {
+    failOn = "ERROR"     // NONE | ERROR | WARNING | INFO
+    enableSonar = true   // false halves the runtime
+    maxWarnings = -1     // fail above this many warnings; -1 disables
+}</code></pre>
+      </div>
+      <p>Run it:</p>
+      <div class="code code--shell">
+        <div class="code__bar"><span class="code__label">bash</span></div>
+<pre><code>./gradlew aemAnalyserCheck   # or ./gradlew check</code></pre>
+      </div>
+      <p class="muted">
+        Reports: <code>build/aem-analyser/aem-analyser.sarif</code> and
+        <code>build/aem-analyser/aem-analyser.txt</code>. With nothing configured <code>failOn</code> is
+        <code>ERROR</code>; a <code>gate.failOn</code> (or <code>gate.failOnWarning</code>) in
+        <code>.aem-analyser.yml</code> seeds the default, and an explicit value in the build script
+        wins. An unchanged tree reports <code>UP-TO-DATE</code>, and a clean build with
+        <code>--build-cache</code> replays the task <code>FROM-CACHE</code>. These are the three
+        knobs shared with the Maven plugin; the Gradle task does not mirror the rest of the mojo's
+        parameter list. 1.0.10 predates the plugin, so the coordinate above is the first release that
+        publishes it.
+      </p>
+    </section>
+
+    <section id="one-verdict">
+      <h2>One verdict, three entry points</h2>
+      <p>
+        <code>aem-analyser</code>, <code>mvn …:check</code> and <code>gradle aemAnalyserCheck</code>
+        are three ways to ask the same question. The contract is that they agree: same tree, same
+        <code>.aem-analyser.yml</code> (rule enablement, severity overrides, allowlists and the
+        <code>gate:</code> block), same <code>.aem-analyser-baseline.json</code>, same findings, same
+        verdict. The entry points may differ only in how the gate is invoked and where reports are
+        written — never in what is analysed or graded. A waiver that works in one must work in all
+        three; that equality is what the three build paths are tested for.
+      </p>
+      <div class="table-wrap">
+        <table class="table--compact">
+          <thead><tr><th scope="col">Entry point</th><th scope="col">Invocation</th><th scope="col">Fails on a finding</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">CLI</td><td><code>java -jar aem-analyser-cli.jar</code></td><td>exit 1</td></tr>
+            <tr><td class="mono">Maven</td><td><code>mvn …:check</code></td><td><code>MojoFailureException</code>, non-zero build</td></tr>
+            <tr><td class="mono">Gradle</td><td><code>gradle aemAnalyserCheck</code></td><td><code>GradleException</code>, non-zero build</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">
+        Where the current release still diverges: <code>mvn …:check</code> gates from its
+        <code>failOn</code> parameters and does not yet read <code>gate.failOn</code> /
+        <code>gate.maxWarnings</code> from the file, and <code>aemAnalyserCheck</code> applies the
+        config file but does not yet read the committed baseline. Until both close, the CLI is the
+        reference verdict for a project that relies on either.
+      </p>
     </section>
 
     <section id="gate">
@@ -312,12 +419,25 @@ start target\aem-analyser\aem-analyser-report.html     # Windows</code></pre>
             </tr>
             <tr>
               <td class="mono">2</td>
-              <td>The analysis could not run — not a verdict on your code. Through Maven both 1 and 2
-                surface as a build failure.</td>
+              <td>Usage error or unreadable input: an unknown flag, format or
+                <code>--severity</code> value, a configuration file that cannot be parsed, or no
+                project found. Not a verdict on your code — nothing was analysed.</td>
+            </tr>
+            <tr>
+              <td class="mono">3</td>
+              <td>Internal error: the analyser started and then failed — including a report that could
+                not be written (an unwritable or missing <code>--output</code> directory is the common
+                case). A defect in the tool, never a verdict on the code; the error names the cause
+                and <code>--debug</code> prints the stack trace.</td>
             </tr>
           </tbody>
         </table>
       </div>
+
+      <p class="muted">
+        Exit codes are a CLI contract. Through Maven a failed gate and a failed analysis both surface
+        as a build failure, so the pipeline sees one non-zero exit.
+      </p>
 
       <p class="mt-2">
         From the command line the same thing is:
@@ -500,7 +620,11 @@ java -jar aem-analyser-cli.jar --baseline .aem-analyser-baseline.json</code></pr
             </tr>
             <tr>
               <td>Exit code 2</td>
-              <td>The analysis failed rather than found problems. Rerun with <code>--verbose</code>; diagnostics for skipped files also appear in the dashboard’s Run Health tab.</td>
+              <td>The command was rejected before analysis: an unknown flag or value, a malformed <code>--severity</code>, an unreadable configuration file, or no project found. Fix the invocation — nothing was analysed, so the code says nothing about your codebase.</td>
+            </tr>
+            <tr>
+              <td>Exit code 3</td>
+              <td>The analyser crashed after starting — most often because the <code>--output</code> directory cannot be written. The error names the cause; rerun with <code>--debug</code> for the stack trace. This is a defect in the tool, never a verdict on the code.</td>
             </tr>
           </tbody>
         </table>

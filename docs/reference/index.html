@@ -61,6 +61,7 @@ description: Every flag, output format, exit code, configuration key and suppres
             <tr><td class="mono nowrap">--max-duplication &lt;percent&gt;</td><td class="mono">—</td><td>Quality gate: maximum tolerated duplication.</td></tr>
             <tr><td class="mono nowrap">--max-warnings &lt;n&gt;</td><td class="mono">—</td><td>Quality gate: maximum tolerated warning count. Gates even in <code>--fail-on NONE</code> report-only mode.</td></tr>
             <tr><td class="mono nowrap">--sonar / --no-sonar</td><td class="mono">on</td><td>Embedded SonarJava analysis.</td></tr>
+            <tr><td class="mono nowrap">--[no-]cache</td><td class="mono">on</td><td>Reuse the content-hash parse cache in <code>target/aem-analyser/cache</code>, so an unchanged file is not parsed twice. <code>--no-cache</code> forces a cold parse; the run's hit/miss counts are printed in the report footer.</td></tr>
             <tr><td class="mono nowrap">--sonar-rules &lt;list&gt;</td><td class="mono">default</td><td>SonarJava ruleset filter, e.g. <code>S106,S1147</code>.</td></tr>
             <tr><td class="mono nowrap">--collect-coverage</td><td class="mono">off</td><td>Run unit tests with JaCoCo instrumentation to produce fresh coverage.</td></tr>
             <tr><td class="mono nowrap">--force</td><td class="mono">off</td><td>Re-run those tests even when coverage artefacts already exist.</td></tr>
@@ -85,13 +86,17 @@ description: Every flag, output format, exit code, configuration key and suppres
             <tr><td class="mono nowrap">--import-report &lt;sarif&gt;</td><td class="mono">—</td><td>Read another analyser's SARIF for migration coverage; nothing is suppressed without <code>--import-map</code>.</td></tr>
             <tr><td class="mono nowrap">--import-map &lt;file&gt;</td><td class="mono">—</td><td>Map foreign rule ids to analyser ids, e.g. <code>java:S3649: AEM-QUAL-004</code>. Requires <code>--import-report</code>.</td></tr>
             <tr><td class="mono nowrap">--list-rules</td><td class="mono">—</td><td>Print the <em>effective</em> rule catalogue — disabled rules marked, overridden severities with provenance — then exit. Honours <code>--config</code> and <code>--severity</code>; <code>-f JSON</code> prints it as JSON. Any other format is a usage error (exit 2).</td></tr>
-            <tr><td class="mono nowrap">--tag &lt;tag&gt;</td><td class="mono">—</td><td>With <code>--list-rules</code>: only rules carrying the tag (e.g. <code>osgi</code>, <code>security</code>, <code>performance</code>).</td></tr>
+            <tr><td class="mono nowrap">--tag &lt;tag&gt;</td><td class="mono">—</td><td>With <code>--list-rules</code>: only rules carrying the tag (e.g. <code>osgi</code>, <code>security</code>, <code>performance</code>, <code>aem-cloud</code> — the Cloud rules are tagged <code>aem-cloud</code>, not <code>cloud</code>). An unknown tag exits 2 and lists the accepted ones.</td></tr>
             <tr><td class="mono nowrap">--mcp</td><td class="mono">off</td><td>Serve the Model Context Protocol on stdio: four read-only tools over the same rules and AnalysisReport the gate uses. stdout carries JSON-RPC frames only; logs go to stderr; EOF exits 0.</td></tr>
             <tr><td class="mono nowrap">--generate-rule-docs &lt;dir&gt;</td><td class="mono">—</td><td>Generate the issue reference into <code>&lt;dir&gt;/issues</code> and exit.</td></tr>
             <tr><td class="mono nowrap">--generate-completion &lt;shell&gt;</td><td class="mono">—</td><td>Print a completion script for <code>bash</code>, <code>zsh</code> or <code>fish</code> on stdout, then exit. An unknown shell is a usage error (exit 2).</td></tr>
             <tr><td class="mono nowrap">-v, --verbose</td><td class="mono">off</td><td>Print parse and scan diagnostics on <em>stderr</em>.</td></tr>
+            <tr><td class="mono nowrap">--debug</td><td class="mono">off</td><td>Print the stack trace for an internal failure (exit 3). Without it a failure is one line naming the cause; the trace is never printed by default.</td></tr>
             <tr><td class="mono nowrap">-q, --quiet</td><td class="mono">off</td><td>Silence progress and warning lines on stderr. Errors are still reported.</td></tr>
             <tr><td class="mono nowrap">--no-color</td><td class="mono">off</td><td>Disable ANSI colours.</td></tr>
+            <tr><td class="mono nowrap">--group-by &lt;mode&gt;</td><td class="mono">NONE</td><td>Group console findings by <code>FILE</code> or <code>RULE</code> instead of listing them flat: each group carries a count and each finding becomes one line. Any other value is a usage error (exit 2).</td></tr>
+            <tr><td class="mono nowrap">--report-epoch &lt;unix-seconds&gt;</td><td class="mono">—</td><td>Fixed report timestamp, for reproducible artefacts. The header then omits the wall-clock duration, so the same tree produces byte-identical reports. Also read from the <code>SOURCE_DATE_EPOCH</code> environment variable when the flag is absent; the flag wins.</td></tr>
+            <tr><td class="mono nowrap">SOURCE_DATE_EPOCH</td><td class="mono">—</td><td>Environment variable, in Unix seconds: the build-tool convention for a fixed timestamp. Same effect as <code>--report-epoch</code> when that flag is not passed.</td></tr>
             <tr><td class="mono nowrap">-h, --help / -V, --version</td><td class="mono">—</td><td>Usage and version, from picocli.</td></tr>
           </tbody>
         </table>
@@ -116,7 +121,9 @@ description: Every flag, output format, exit code, configuration key and suppres
         <a href="{{ site.baseurl }}/issues/#family-perf">performance</a> ·
         <a href="{{ site.baseurl }}/issues/#family-cloud">Cloud Service</a> ·
         <a href="{{ site.baseurl }}/issues/#family-sec">security</a> ·
-        <a href="{{ site.baseurl }}/issues/#family-comp">components</a>.
+        <a href="{{ site.baseurl }}/issues/#family-comp">components</a> ·
+        <a href="{{ site.baseurl }}/issues/#family-a11y">accessibility</a> ·
+        <a href="{{ site.baseurl }}/issues/#family-wf">workflow</a>.
       </p>
     </section>
 
@@ -194,7 +201,7 @@ description: Every flag, output format, exit code, configuration key and suppres
           <thead><tr><th scope="col">Tool</th><th scope="col">Argument</th><th scope="col">Answers</th></tr></thead>
           <tbody>
             <tr><td class="mono">analyse</td><td class="mono">root (optional)</td><td>The compact finding list: <code>ruleId</code>, <code>severity</code>, <code>file</code>, <code>line</code>, <code>message</code>, <code>remediation</code> and the baseline <code>fingerprint</code>, plus per-severity counts. Defaults to the server's project root; another root is analysed with its own <code>.aem-analyser.yml</code>.</td></tr>
-            <tr><td class="mono">list_rules</td><td class="mono">tag (optional)</td><td>The rule catalogue — id, name, severity, type, tags, CWE, effort, one-line description — optionally filtered by tag. An unknown tag lists the known ones.</td></tr>
+            <tr><td class="mono">list_rules</td><td class="mono">tag (optional)</td><td>The rule catalogue — id, name, severity, type, tags, CWE, effort, one-line description — optionally filtered by tag. Tags are the registry's values: <code>aem-cloud</code> (not the bare word cloud), <code>accessibility</code>, <code>osgi</code>, <code>security</code>, <code>performance</code>, <code>quality</code>, <code>dead-code</code>, <code>workflow</code>. An unknown tag is a JSON-RPC error that lists the known ones.</td></tr>
             <tr><td class="mono">explain_rule</td><td class="mono">id</td><td>Full registry metadata for one rule: description, remediation, tags, CWE, effort and the documentation link. An unknown id is a JSON-RPC error, not an empty answer.</td></tr>
             <tr><td class="mono">explain_finding</td><td class="mono">fingerprint</td><td>The finding and the rule that produced it. Uses the most recent <code>analyse</code>; with none in the session it analyses the server's project root once.</td></tr>
           </tbody>
@@ -231,8 +238,9 @@ description: Every flag, output format, exit code, configuration key and suppres
             <tr>
               <td class="mono">2</td>
               <td>Usage error or the analysis could not run — an unknown flag or format, a malformed
-                <code>--severity</code>, an unreadable configuration file, or a run that exceeded
-                <code>--timeout</code>. Not a verdict on the code.</td>
+                <code>--severity</code>, a configuration file that cannot be read or is malformed, no
+                project found, or a run that exceeded <code>--timeout</code>. Not a verdict on the
+                code.</td>
             </tr>
             <tr>
               <td class="mono">3</td>
@@ -356,9 +364,12 @@ java -jar aem-analyser-cli.jar --baseline .aem-analyser-baseline.json --baseline
 <pre><code>&lt;!-- aem-analyser-disable-next-line AEM-SEC-001 --&gt;</code></pre>
       </div>
       <p class="muted">
-        Two ids have no suppression hook because they are not produced by a rule evaluator:
-        <code>AEM-DUP-010</code> comes from the PMD CPD scan, and <code>AEM-QUAL-006</code> is retired —
-        <code>AEM-QUAL-004</code> now owns that check.
+        One id has no per-line hook because it is not produced by a rule evaluator:
+        <code>AEM-DUP-010</code> comes from the PMD CPD scan. A directive naming a <em>retired</em> id
+        is not a no-op — the analyser resolves the alias, so
+        <code>// aem-analyser-disable-next-line AEM-QUAL-006</code> suppresses the
+        <code>AEM-QUAL-004</code> finding that replaced it, exactly as the compatibility contract
+        promises. A genuinely unknown id still silences nothing.
       </p>
     </section>
 
@@ -400,6 +411,9 @@ java -jar aem-analyser-cli.jar --baseline .aem-analyser-baseline.json --baseline
       <p class="muted">
         <code>check</code> is the goal that fails the build; <code>report</code> writes the same
         files and always exits 0, which is fine for a dashboard and wrong for a gate.
+        The contract this goal shares with the CLI and <code>aemAnalyserCheck</code> — one config
+        file, one baseline, one verdict — is
+        <a href="{{ site.baseurl }}/getting-started/#one-verdict">stated in full on the setup page</a>.
       </p>
     </section>
 
