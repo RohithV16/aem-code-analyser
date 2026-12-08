@@ -148,6 +148,11 @@ All notable changes to this project are documented here. The format follows
   unchanged files are still withheld, but the run now says how many — on stderr for the CLI and as a
   warning from the Maven plugin — instead of looking clean.
 
+- **A file-level finding no longer disappears from `--changed-only` runs.** An orphaned OSGi
+  configuration carries no line of its own (its region is the whole-file sentinel), and the scope
+  filter compared that region's line 1 against the changed lines, so editing the file anywhere below
+  line 1 dropped the finding. A whole-file finding now matches whenever its file changed.
+
 - **The parse cache sweeps temp files an interrupted write left behind.** A killed run could leave
   `<key>.json.tmp` in the cache directory forever, and two analyser processes sharing one workspace
   (a CI matrix, an IDE run beside `mvn verify`) could interleave into the same temp name and move a

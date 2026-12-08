@@ -1537,11 +1537,15 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     /**
-     * Whether a finding belongs to the changed scope.
+     * Whether a finding belongs to the changed scope. A finding that carries no line of its own
+     * (a file-level region, e.g. an orphaned configuration) belongs to the whole file: requiring the
+     * edit to land on line 1 would silently hide it from every scoped run.
      */
-    private static boolean inChangedScope(GitDiffResolver.GitDiffResult diffResult, Violation violation) {
-        return diffResult.matches(violation.filePath(),
-                violation.region() != null ? violation.region().startLine() : 0);
+    static boolean inChangedScope(GitDiffResolver.GitDiffResult diffResult, Violation violation) {
+        if (violation.region() == null || violation.region().isWholeFileSpan()) {
+            return diffResult.matchesFile(violation.filePath());
+        }
+        return diffResult.matches(violation.filePath(), violation.region().startLine());
     }
 
     /**

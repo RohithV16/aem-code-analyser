@@ -51,6 +51,42 @@ class AnalyserCliChangedOnlyTest {
     }
 
     @Test
+    void aFileLevelFindingSurvivesLineScoping(@TempDir Path project) throws Exception {
+        writeConfigModule(project);
+        Path config = project.resolve(CONFIG);
+        Files.createDirectories(config.getParent());
+        String initial = """
+                {
+                  "enabled": true,
+                  "debug": false
+                }
+                """;
+        Files.writeString(config, initial);
+
+        git(project, "init", "-q");
+        git(project, "config", "user.email", "test@example.com");
+        git(project, "config", "user.name", "Test");
+        git(project, "add", "-A");
+        git(project, "commit", "-qm", "baseline");
+
+        // Change a line BELOW line 1: the finding itself is file-level, not line-level.
+        Files.writeString(config, initial.replace("\"debug\": false", "\"debug\": true"));
+
+        CliTestSupport.Run full = CliTestSupport.run(project, "--no-html", "--no-sonar", "--no-cache");
+        assertTrue(full.output().contains("AEM-DEAD-001"),
+                () -> "fixture must produce the orphaned-configuration finding:\n" + full.output());
+
+        CliTestSupport.Run scoped = CliTestSupport.run(project,
+                "--no-html", "--no-sonar", "--no-cache", "--changed-only");
+        assertTrue(scoped.output().contains("AEM-DEAD-001"),
+                () -> "a file-level finding in a changed file must survive line scoping:\n"
+                        + scoped.output() + "\n--- stderr ---\n" + scoped.errors());
+        assertEquals(full.exitCode(), scoped.exitCode(),
+                () -> "the scoped run must reach the same verdict for the changed file:\n"
+                        + scoped.output() + "\n--- stderr ---\n" + scoped.errors());
+    }
+
+    @Test
     void aScopedRunSaysWhatItWithheld(@TempDir Path project) throws Exception {
         writeConfigModule(project);
         Path config = project.resolve(CONFIG);
