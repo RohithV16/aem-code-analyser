@@ -116,7 +116,9 @@ class AnalyserCliOutputPathTest {
                 "-f", "JSON,SONAR", "-o", report.toString(), "--no-html", "--no-sonar");
 
         assertEquals(2, run.exitCode(), run.output() + run.errors());
-        String message = run.output() + run.errors();
+        // The message quotes the path as given, so it carries the platform separator: normalise
+        // before asserting, or windows-latest fails on '\\out\\aem.json'.
+        String message = (run.output() + run.errors()).replace('\\', '/');
         assertTrue(message.contains("out/aem.json"), message);
         assertTrue(message.contains("JSON") && message.contains("SONAR"), message);
         assertTrue(message.contains("aem-analyser-report.json")
