@@ -196,6 +196,13 @@ All notable changes to this project are documented here. The format follows
   into the demo), strips the local checkout path, and gained `--check`, which CI runs on every push;
   the release job regenerates the demo from the jar it just built and commits it.
 
+- **Distinct findings in one file no longer collapse into one GitLab issue or one code-scanning
+  alert.** `Fingerprint.of()` stays line-free, because that is the baseline multiset identity, but
+  the JSON, SARIF and GitLab reports now publish `Fingerprint.exportedIdentities()`: the first
+  occurrence keeps the bare baseline value and the following ones get `base:2`, `base:3`… in report
+  order. Two `java:S1186` findings on different methods in one class now carry two fingerprints, and
+  the same finding carries the same value in all three formats.
+
 ## [1.0.10] — 2026-11-16
 
 ### Added

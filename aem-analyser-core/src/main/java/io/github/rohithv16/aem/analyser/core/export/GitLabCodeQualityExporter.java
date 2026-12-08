@@ -33,13 +33,17 @@ public final class GitLabCodeQualityExporter implements ReportExporter {
 
     @Override
     public void export(AnalysisReport report, Writer writer) throws ExportException {
+        // GitLab keys a code-quality issue by its fingerprint, so distinct findings that share a
+        // message in one file must carry distinct values or the MR widget merges them (#116).
+        List<String> fingerprints = Fingerprint.exportedIdentities(report.violations());
         List<Map<String, Object>> issues = new ArrayList<>();
-        for (Violation violation : report.violations()) {
+        for (int i = 0; i < report.violations().size(); i++) {
+            Violation violation = report.violations().get(i);
             Map<String, Object> issue = new LinkedHashMap<>();
             issue.put("description", violation.message()
                     + violation.remediationOpt().map(r -> " " + r).orElse(""));
             issue.put("check_name", violation.ruleId());
-            issue.put("fingerprint", Fingerprint.of(violation));
+            issue.put("fingerprint", fingerprints.get(i));
             issue.put("severity", switch (violation.severity()) {
                 case ERROR -> "critical";
                 case WARNING -> "major";

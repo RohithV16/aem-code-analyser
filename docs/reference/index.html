@@ -147,8 +147,10 @@ description: Every flag, output format, exit code, configuration key and suppres
             </td></tr>
             <tr><td class="mono">JSON</td><td class="mono">aem-analyser-report.json</td><td>
               Neutral machine-readable document: <code>schemaVersion</code>, tool version, per-severity
-              counts, every finding with its <code>fingerprint</code> and rule metadata. Dashboards,
-              bespoke gates, MCP/LLM tools.
+              counts, every finding with its <code>fingerprint</code> and rule metadata. The
+              fingerprint is the baseline identity, suffixed <code>:2</code>, <code>:3</code>… when
+              several findings in one file share it, so it is unique and matches SARIF and GitLab.
+              Dashboards, bespoke gates, MCP/LLM tools.
             </td></tr>
             <tr><td class="mono">JUNIT</td><td class="mono">aem-analyser-junit.xml</td><td>
               <code>&lt;testsuite&gt;/&lt;testcase&gt;/&lt;failure&gt;</code>; INFO findings are
