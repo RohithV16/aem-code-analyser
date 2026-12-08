@@ -38,6 +38,7 @@ mvn -B -ntp clean verify           # unit, integration and exporter tests
 scripts/run-rule-probes.sh         # every active rule must fire on its probe
 scripts/run-reactor-validation.sh  # pinned findings for validation/reactor
 scripts/check-rule-docs.sh         # docs/rules must match the generator
+scripts/run-entry-point-agreement.sh  # CLI, mvn check and gradle reach one verdict
 ```
 
 All four run in CI (`ci.yml`: verify matrix, Invoker ITs, validation, quality). Releases are dispatched from the same workflow. A new rule needs a
