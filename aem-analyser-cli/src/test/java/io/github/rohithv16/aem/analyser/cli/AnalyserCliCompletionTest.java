@@ -41,6 +41,31 @@ class AnalyserCliCompletionTest {
     }
 
     @Test
+    void everyDeclaredOptionIsCompletableInBash() throws Exception {
+        CliTestSupport.Run run = CliTestSupport.runArgs("--generate-completion", "bash");
+
+        assertEquals(0, run.exitCode(), run.errors());
+        String optionLists = run.output().lines()
+                .filter(line -> line.contains("local flag_opts=\"") || line.contains("local arg_opts=\""))
+                .reduce("", (left, right) -> left + " " + right);
+        var spec = new picocli.CommandLine(new AnalyserCli()).getCommandSpec();
+        for (picocli.CommandLine.Model.OptionSpec option : spec.options()) {
+            for (String name : option.names()) {
+                assertTrue(optionLists.contains(name),
+                        "bash completion omits " + name + " from its option lists");
+            }
+        }
+        // The negated spelling exists only in the model's negated-options map, which is exactly
+        // why the picocli bash generator left it out (#117).
+        for (String negated : spec.negatedOptionsMap().keySet()) {
+            assertTrue(optionLists.contains(negated),
+                    "bash completion omits the negated option " + negated);
+        }
+        assertTrue(optionLists.contains("--no-cache"), optionLists);
+        assertTrue(optionLists.contains("--no-sonar"), optionLists);
+    }
+
+    @Test
     void zshScriptIsACompdefWithValueCandidates() throws Exception {
         CliTestSupport.Run run = CliTestSupport.runArgs("--generate-completion", "zsh");
 
@@ -50,6 +75,9 @@ class AnalyserCliCompletionTest {
         assertTrue(run.output().contains("NONE ERROR WARNING INFO"), run.output());
         assertTrue(run.output().contains("CONSOLE TEXT JSON SARIF"), run.output());
         assertTrue(run.output().contains("compdef _aem_analyser aem-analyser"), run.output());
+        assertTrue(run.output().contains("{--cache,--no-cache}"),
+                "negated options complete in zsh too: " + run.output());
+        assertTrue(run.output().contains("{--sonar,--no-sonar}"), run.output());
         assertFalse(run.output().contains("has-option"), "no bash-specific helpers in a zsh script");
     }
 
@@ -61,6 +89,8 @@ class AnalyserCliCompletionTest {
         assertTrue(run.output().contains("complete -c aem-analyser -s f -l format"), run.output());
         assertTrue(run.output().contains("-l fail-on"), run.output());
         assertTrue(run.output().contains("-a 'CONSOLE TEXT JSON SARIF"), run.output());
+        assertTrue(run.output().contains("-l no-cache"), run.output());
+        assertTrue(run.output().contains("-l no-sonar"), run.output());
     }
 
     @Test

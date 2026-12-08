@@ -23,7 +23,6 @@ import io.github.rohithv16.aem.analyser.core.model.report.GateVerdict;
 import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.rules.RuleCatalog;
-import picocli.AutoComplete;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -582,7 +581,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         String requested = shell == null ? "" : shell.strip();
         CommandLine model = createCommandLine();
         String script = switch (requested.toLowerCase(Locale.ROOT)) {
-            case "bash" -> AutoComplete.bash(model.getCommandName(), model);
+            case "bash" -> ShellCompletion.bash(model);
             case "zsh" -> ShellCompletion.zsh(model.getCommandSpec());
             case "fish" -> ShellCompletion.fish(model.getCommandSpec());
             default -> null;
