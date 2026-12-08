@@ -155,6 +155,7 @@ public final class RuleRegistry {
                 rule.id(),
                 rule.ruleName(),
                 rule.defaultLevel(),
+                rule.subtypeSeverities(),
                 rule.shortDescription(),
                 rule.shortDescription(),
                 HELP_BASE + rule.id().toLowerCase(java.util.Locale.ROOT),
@@ -246,6 +247,7 @@ public final class RuleRegistry {
                 id == null ? "UNKNOWN" : id,
                 id == null ? "Unknown" : id,
                 Severity.WARNING,
+                Map.of(),
                 sonar ? "SonarJava rule " + id : "Unknown rule " + id,
                 sonar ? "Embedded SonarJava analysis finding." : "No registered metadata for this rule id.",
                 sonar ? "https://rules.sonarsource.com/java/" :

@@ -7,7 +7,6 @@ import io.github.rohithv16.aem.analyser.core.model.discovery.ModuleDescriptor;
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.report.RelatedLocation;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
-import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.parser.config.PackageEmbedGraphParser;
 import io.github.rohithv16.aem.analyser.core.rules.RuleContext;
@@ -130,7 +129,7 @@ public final class AemCloud009Rule implements RuleEvaluator {
             if (shipsOwnContent(context, container)) {
                 violations.add(new Violation(
                         RuleId.AEM_CLOUD_009.id(),
-                        Severity.ERROR,
+                        RuleId.AEM_CLOUD_009.defaultLevel(),
                         "CONTAINER_SHIPPING_CONTENT",
                         "Container module '" + container.artifactId() + "' carries its own jcr_root. "
                                 + "The 'all' package must not have content of its own; only the modules "
@@ -164,7 +163,7 @@ public final class AemCloud009Rule implements RuleEvaluator {
             }
             violations.add(new Violation(
                     RuleId.AEM_CLOUD_009.id(),
-                    Severity.ERROR,
+                    RuleId.AEM_CLOUD_009.defaultLevel(),
                     "BUNDLE_EMBEDDED_WITHOUT_INSTALL",
                     "Bundle '" + embedded.artifactId() + "' is embedded with target '"
                             + (embedded.target() == null ? "(none)" : embedded.target())
@@ -198,7 +197,7 @@ public final class AemCloud009Rule implements RuleEvaluator {
             }
             violations.add(new Violation(
                     RuleId.AEM_CLOUD_009.id(),
-                    RuleId.AEM_CLOUD_009.defaultLevel(),
+                    RuleId.AEM_CLOUD_009.severityFor("UNREACHABLE_MODULE"),
                     "UNREACHABLE_MODULE",
                     "Module '" + module.artifactId() + "' (" + module.classification()
                             + ") is part of the reactor but the '" + container.artifactId()

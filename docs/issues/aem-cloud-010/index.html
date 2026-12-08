@@ -2,11 +2,11 @@
 layout: default
 nav: issues
 title: "AEM-CLOUD-010 LegacyReplicationConfiguration — Replication agent content, replication OSGi configuration or a custom …"
-description: "AEM-CLOUD-010 (WARNING): Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour."
+description: "AEM-CLOUD-010 (ERROR): Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour."
 rule_id: "AEM-CLOUD-010"
 rule_family: "CLOUD"
 rule_family_title: "AEM as a Cloud Service"
-rule_severity: "WARNING"
+rule_severity: "ERROR"
 rule_tags: "aem-cloud, replication"
 ---
 
@@ -16,11 +16,12 @@ rule_tags: "aem-cloud, replication"
     <div class="issues-head">
       <h1><span class="rule-card__id">AEM-CLOUD-010</span> LegacyReplicationConfiguration</h1>
       <p class="lede">Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour.</p>
-      <p class="muted"><span class="pill pill--warning">WARNING</span> · 15 min fix · Bug · <a href="../#family-cloud">AEM as a Cloud Service</a></p>
+      <p class="muted"><span class="pill pill--error">ERROR</span> · 15 min fix · Bug · <a href="../#family-cloud">AEM as a Cloud Service</a></p>
     </div>
 
     <article class="rule-card rule-card--page" id="aem-cloud-010" data-family="CLOUD">
         <p class="rule-card__summary">Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour.</p>
+        <p class="muted">Published at ERROR; <code>LEGACY_REPLICATION_CONTENT</code> is WARNING, <code>REPLICATION_OSGI_CONFIG</code> is WARNING.</p>
         <h2>Why it matters</h2>
         <p>Cloud publishing does not use replication agents. Content is distributed through Sling Content Distribution to an Adobe-hosted pipeline service, so an agent shipped under /etc/replication, an OSGi config for com.day.cq.replication.impl.* or a Sling distribution agent, and a custom TransportHandler configure nothing at all. Unlike every other Cloud difference this one produces no error: the agent reports idle, the activation request &quot;succeeds&quot;, and the published page never appears.</p>
         <h2>How to fix it</h2>

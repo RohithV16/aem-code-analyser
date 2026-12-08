@@ -2,11 +2,11 @@
 layout: default
 nav: issues
 title: "AEM-CLOUD-009 UnreachableDeployableModule — A reactor module ships content or a bundle the all container never …"
-description: "AEM-CLOUD-009 (WARNING): A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install."
+description: "AEM-CLOUD-009 (ERROR): A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install."
 rule_id: "AEM-CLOUD-009"
 rule_family: "CLOUD"
 rule_family_title: "AEM as a Cloud Service"
-rule_severity: "WARNING"
+rule_severity: "ERROR"
 rule_tags: "aem-cloud, content-package, build"
 ---
 
@@ -16,11 +16,12 @@ rule_tags: "aem-cloud, content-package, build"
     <div class="issues-head">
       <h1><span class="rule-card__id">AEM-CLOUD-009</span> UnreachableDeployableModule</h1>
       <p class="lede">A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install.</p>
-      <p class="muted"><span class="pill pill--warning">WARNING</span> · 20 min fix · Bug · <a href="../#family-cloud">AEM as a Cloud Service</a></p>
+      <p class="muted"><span class="pill pill--error">ERROR</span> · 20 min fix · Bug · <a href="../#family-cloud">AEM as a Cloud Service</a></p>
     </div>
 
     <article class="rule-card rule-card--page" id="aem-cloud-009" data-family="CLOUD">
         <p class="rule-card__summary">A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install.</p>
+        <p class="muted">Published at ERROR; <code>UNREACHABLE_MODULE</code> is WARNING.</p>
         <h2>Why it matters</h2>
         <p>AEM as a Cloud Service deploys one package per application: the container module (usually all) embeds and installs every other package, and must carry no content of its own. A module added to the reactor but never to &lt;embeddeds&gt; still builds and still passes the pipeline - the deployment simply does not contain it, and an author discovers the missing dialog weeks later. A bundle embedded outside an .../install path is worse: it travels inside the container and is never installed or started, so every component it declares stays absent with no error.</p>
         <h2>How to fix it</h2>

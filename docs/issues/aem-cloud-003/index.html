@@ -21,6 +21,7 @@ rule_tags: "aem-cloud"
 
     <article class="rule-card rule-card--page" id="aem-cloud-003" data-family="CLOUD">
         <p class="rule-card__summary">Java call to getServiceResourceResolver() has no matching ServiceUserMapperImpl.amended mapping or system user definition.</p>
+        <p class="muted">Published at ERROR; <code>UNRESOLVED_SERVICE_USER</code> is WARNING.</p>
         <h2>Why it matters</h2>
         <p>getServiceResourceResolver only works when a ServiceUserMapper mapping exists for the bundle&#39;s subservice and the service user exists in the repository. Without the mapping the call fails at runtime with a LoginException, and the feature only breaks on the environment where the config is missing.</p>
         <h2>How to fix it</h2>

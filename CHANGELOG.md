@@ -111,6 +111,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **AEM-CLOUD-009 and AEM-CLOUD-010 are published as ERROR.** Their fatal subtypes (a container
+  that ships its own `jcr_root`, a bundle embedded outside an `.../install` path, a custom
+  `TransportHandler` with no transport to plug into) already failed the gate at ERROR while the
+  catalogue, `--explain`, the SARIF rule metadata and the reference page all said WARNING. The
+  inert subtypes keep their WARNING — `UNREACHABLE_MODULE`, `LEGACY_REPLICATION_CONTENT`,
+  `REPLICATION_OSGI_CONFIG` — now as a declared narrowing in `RuleId` instead of a literal in the
+  evaluator, and `--explain`/`--list-rules --format json` list it (`subtypeSeverities`). The gate
+  outcome for a project is unchanged; a reader of the catalogue, and a consumer that maps
+  `defaultConfiguration`, now sees the level the run has always enforced.
+
 - **`--fail-on NONE` skips the severity gate, not the quality thresholds.** Report-only mode has
   always failed the run on a `--min-coverage`, `--max-duplication` or `--max-warnings` breach; the
   reference and getting-started pages now say so instead of "always exits 0", and a test pins the

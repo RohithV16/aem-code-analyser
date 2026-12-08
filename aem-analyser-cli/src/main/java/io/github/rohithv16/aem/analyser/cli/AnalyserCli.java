@@ -1116,6 +1116,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             row.put("name", rule.name());
             row.put("severity", severityCell(rule, effective));
             row.put("defaultSeverity", rule.defaultSeverity().name());
+            row.put("subtypeSeverities", new LinkedHashMap<>(rule.subtypeSeverities()));
             row.put("effortMinutes", rule.effortMinutes());
             row.put("tags", rule.tags());
             row.put("helpUri", rule.helpUri());
@@ -1241,6 +1242,18 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
                                     + "; default " + rule.defaultSeverity() + ")"));
         }
         out.println("  Type:         " + rule.type());
+        if (!rule.subtypeSeverities().isEmpty()) {
+            // The page and the catalogue publish the rule's own level; a subtype the rule reports
+            // differently is part of the same declaration, so explain names it here too.
+            StringBuilder narrowed = new StringBuilder();
+            for (Map.Entry<String, Severity> entry : rule.subtypeSeverities().entrySet()) {
+                if (!narrowed.isEmpty()) {
+                    narrowed.append(", ");
+                }
+                narrowed.append(entry.getKey()).append('=').append(entry.getValue());
+            }
+            out.println("  By subtype:   " + narrowed);
+        }
         out.println("  Effort:       " + rule.effortMinutes() + " minutes");
         out.println("  Tags:         " + String.join(", ", rule.tags()));
         if (rule.cwe() != null) {

@@ -401,6 +401,7 @@ public class CacheWarmer {
           </span>
         </header>
         <p class="rule-card__summary">Translation key used by a template or model has no entry in the baseline (en) dictionary.</p>
+        <p class="muted">Published at WARNING; <code>MISSING_BASELINE_DICTIONARY</code> is INFO.</p>
         <h4>Why it matters</h4>
         <p>AEM prints the raw key when ${&#39;key&#39; @ i18n} has no dictionary entry, so a missing translation ships to production as visible text. The build and the bundle both pass, and the only signal is a customer reading &quot;checkout.title&quot; on the page. Keeping every locale in step by hand also guarantees that the en dictionary silently drifts behind the templates.</p>
         <h4>How to fix it</h4>
@@ -1157,6 +1158,7 @@ params.put(&quot;p.guessTotal&quot;, &quot;1000&quot;);</code></pre>
           </span>
         </header>
         <p class="rule-card__summary">Plaintext secret or password found in OSGi configuration file.</p>
+        <p class="muted">Published at ERROR; <code>HARDCODED_CLOUD_SECRET_LOCAL_ONLY</code> is WARNING.</p>
         <h4>Why it matters</h4>
         <p>A plaintext secret in a content package is readable by anyone with repository access, ends up in every environment&#39;s backup, and cannot be rotated without a code change. AEM as a Cloud Service refuses to start a service with a secret that was not supplied through a secret variable.</p>
         <h4>How to fix it</h4>
@@ -1237,6 +1239,7 @@ params.put(&quot;p.guessTotal&quot;, &quot;1000&quot;);</code></pre>
           </span>
         </header>
         <p class="rule-card__summary">Java call to getServiceResourceResolver() has no matching ServiceUserMapperImpl.amended mapping or system user definition.</p>
+        <p class="muted">Published at ERROR; <code>UNRESOLVED_SERVICE_USER</code> is WARNING.</p>
         <h4>Why it matters</h4>
         <p>getServiceResourceResolver only works when a ServiceUserMapper mapping exists for the bundle&#39;s subservice and the service user exists in the repository. Without the mapping the call fails at runtime with a LoginException, and the feature only breaks on the environment where the config is missing.</p>
         <h4>How to fix it</h4>
@@ -1474,16 +1477,17 @@ state.put(&quot;lastRun&quot;, System.currentTimeMillis());</code></pre>
         <p class="rule-card__siblings">Same family: <a href="aem-cloud-001/" title="HardcodedCloudSecret">AEM-CLOUD-001</a> <a href="aem-cloud-002/" title="DeprecatedJspUsage">AEM-CLOUD-002</a> · <a href="#family-cloud">all rules in this family</a></p>
       </article>
 
-      <article class="rule-card" id="aem-cloud-009" data-family="CLOUD" data-search="aem-cloud-009 unreachabledeployablemodule a reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. aem-cloud content-package build warning embed the module in the all container (with an .../install target for bundles), or remove it from the reactor; keep the container free of its own jcr_root. aem as a cloud service deploys one package per application: the container module (usually all) embeds and installs every other package, and must carry no content of its own. a module added to the reactor but never to &lt;embeddeds&gt; still builds and still passes the pipeline - the deployment simply does not contain it, and an author discovers the missing dialog weeks later. a bundle embedded outside an .../install path is worse: it travels inside the container and is never installed or started, so every component it declares stays absent with no error. add the module to the container&#39;s &lt;embeddeds&gt; under an install path, follow structure packages through &lt;repositorystructurepackages&gt;, and move any content out of the container. remove modules from the reactor when they are no longer deployed.">
+      <article class="rule-card" id="aem-cloud-009" data-family="CLOUD" data-search="aem-cloud-009 unreachabledeployablemodule a reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. aem-cloud content-package build error embed the module in the all container (with an .../install target for bundles), or remove it from the reactor; keep the container free of its own jcr_root. aem as a cloud service deploys one package per application: the container module (usually all) embeds and installs every other package, and must carry no content of its own. a module added to the reactor but never to &lt;embeddeds&gt; still builds and still passes the pipeline - the deployment simply does not contain it, and an author discovers the missing dialog weeks later. a bundle embedded outside an .../install path is worse: it travels inside the container and is never installed or started, so every component it declares stays absent with no error. add the module to the container&#39;s &lt;embeddeds&gt; under an install path, follow structure packages through &lt;repositorystructurepackages&gt;, and move any content out of the container. remove modules from the reactor when they are no longer deployed.">
         <header class="rule-card__head">
           <h3 class="rule-card__title"><a class="rule-card__permalink" href="aem-cloud-009/" aria-label="Open the AEM-CLOUD-009 reference page"><span class="rule-card__id">AEM-CLOUD-009</span></a><a class="rule-card__anchor" href="#aem-cloud-009" aria-label="Link to AEM-CLOUD-009">#</a><span class="rule-card__name">UnreachableDeployableModule</span></h3>
-          <span class="pill pill--warning">WARNING</span>
+          <span class="pill pill--error">ERROR</span>
           <span class="rule-card__meta">
             <span>20 min fix</span>
             <span>Bug</span>
           </span>
         </header>
         <p class="rule-card__summary">A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install.</p>
+        <p class="muted">Published at ERROR; <code>UNREACHABLE_MODULE</code> is WARNING.</p>
         <h4>Why it matters</h4>
         <p>AEM as a Cloud Service deploys one package per application: the container module (usually all) embeds and installs every other package, and must carry no content of its own. A module added to the reactor but never to &lt;embeddeds&gt; still builds and still passes the pipeline - the deployment simply does not contain it, and an author discovers the missing dialog weeks later. A bundle embedded outside an .../install path is worse: it travels inside the container and is never installed or started, so every component it declares stays absent with no error.</p>
         <h4>How to fix it</h4>
@@ -1536,16 +1540,17 @@ state.put(&quot;lastRun&quot;, System.currentTimeMillis());</code></pre>
         <p class="rule-card__siblings">Same family: <a href="aem-cloud-001/" title="HardcodedCloudSecret">AEM-CLOUD-001</a> <a href="aem-cloud-002/" title="DeprecatedJspUsage">AEM-CLOUD-002</a> · <a href="#family-cloud">all rules in this family</a></p>
       </article>
 
-      <article class="rule-card" id="aem-cloud-010" data-family="CLOUD" data-search="aem-cloud-010 legacyreplicationconfiguration replication agent content, replication osgi configuration or a custom transport handler that aem as a cloud service cannot honour. aem-cloud replication warning remove replication agent content and transport configuration from the package, and replace a custom transporthandler with the standard replication api or a workflow step. cloud publishing does not use replication agents. content is distributed through sling content distribution to an adobe-hosted pipeline service, so an agent shipped under /etc/replication, an osgi config for com.day.cq.replication.impl.* or a sling distribution agent, and a custom transporthandler configure nothing at all. unlike every other cloud difference this one produces no error: the agent reports idle, the activation request &quot;succeeds&quot;, and the published page never appears. delete the agent content and the transport configuration from the package, and replace a custom transporthandler / contentbuilder / replicationpreprocessor with the standard replication api or a workflow step that cloud runs.">
+      <article class="rule-card" id="aem-cloud-010" data-family="CLOUD" data-search="aem-cloud-010 legacyreplicationconfiguration replication agent content, replication osgi configuration or a custom transport handler that aem as a cloud service cannot honour. aem-cloud replication error remove replication agent content and transport configuration from the package, and replace a custom transporthandler with the standard replication api or a workflow step. cloud publishing does not use replication agents. content is distributed through sling content distribution to an adobe-hosted pipeline service, so an agent shipped under /etc/replication, an osgi config for com.day.cq.replication.impl.* or a sling distribution agent, and a custom transporthandler configure nothing at all. unlike every other cloud difference this one produces no error: the agent reports idle, the activation request &quot;succeeds&quot;, and the published page never appears. delete the agent content and the transport configuration from the package, and replace a custom transporthandler / contentbuilder / replicationpreprocessor with the standard replication api or a workflow step that cloud runs.">
         <header class="rule-card__head">
           <h3 class="rule-card__title"><a class="rule-card__permalink" href="aem-cloud-010/" aria-label="Open the AEM-CLOUD-010 reference page"><span class="rule-card__id">AEM-CLOUD-010</span></a><a class="rule-card__anchor" href="#aem-cloud-010" aria-label="Link to AEM-CLOUD-010">#</a><span class="rule-card__name">LegacyReplicationConfiguration</span></h3>
-          <span class="pill pill--warning">WARNING</span>
+          <span class="pill pill--error">ERROR</span>
           <span class="rule-card__meta">
             <span>15 min fix</span>
             <span>Bug</span>
           </span>
         </header>
         <p class="rule-card__summary">Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour.</p>
+        <p class="muted">Published at ERROR; <code>LEGACY_REPLICATION_CONTENT</code> is WARNING, <code>REPLICATION_OSGI_CONFIG</code> is WARNING.</p>
         <h4>Why it matters</h4>
         <p>Cloud publishing does not use replication agents. Content is distributed through Sling Content Distribution to an Adobe-hosted pipeline service, so an agent shipped under /etc/replication, an OSGi config for com.day.cq.replication.impl.* or a Sling distribution agent, and a custom TransportHandler configure nothing at all. Unlike every other Cloud difference this one produces no error: the agent reports idle, the activation request &quot;succeeds&quot;, and the published page never appears.</p>
         <h4>How to fix it</h4>
