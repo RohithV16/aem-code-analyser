@@ -319,7 +319,7 @@
       "positiveProbe": "core/src/main/java/com/probe/ProbeComponents.java",
       "positiveLine": 43,
       "positiveSubtype": "UNCLOSED_RESOURCE_RESOLVER",
-      "negativeProbe": "core/src/main/java/com/probe/ProbeComponents.java"
+      "negativeProbe": "core/src/main/java/com/probe/ProbeLifecycle.java"
     },
     {
       "id": "AEM-PERF-002",
@@ -330,7 +330,7 @@
       "positiveProbe": "core/src/main/java/com/probe/ProbeComponents.java",
       "positiveLine": 63,
       "positiveSubtype": "UNCLOSED_JCR_SESSION",
-      "negativeProbe": "core/src/main/java/com/probe/ProbeComponents.java"
+      "negativeProbe": "core/src/main/java/com/probe/ProbeLifecycle.java"
     },
     {
       "id": "AEM-PERF-003",

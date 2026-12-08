@@ -521,7 +521,10 @@ public final class RuleFixCatalog {
                     eventually refuses new ones, so the instance degrades instead of failing fast.""",
                     """
                     Always obtain the resolver in a try-with-resources block, or close it in a finally \
-                    block, and never hand it to another thread.""",
+                    block, and never hand it to another thread. A resolver a component acquires in \
+                    {@code @Activate} into a field and releases in {@code @Deactivate} has no such \
+                    block: close that field in the teardown method instead, and prefer AEM-QUAL-004's \
+                    advice about field storage over holding one resolver per component instance.""",
                     "java", """
                     ResourceResolver resolver = resolverFactory.getServiceResourceResolver(authInfo);
                     Resource resource = resolver.getResource(path);

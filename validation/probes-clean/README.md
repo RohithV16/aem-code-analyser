@@ -8,7 +8,9 @@ The pairing is declared in [`../probes/evidence.json`](../probes/evidence.json):
 * `positiveProbe` names the file, line and (when several sub-findings share a line) the subtype that
   must produce **exactly one** finding in `validation/probes`.
 * `negativeProbe` names the same file in this tree, where the same rule must produce **zero**
-  findings.
+  findings — except where the quiet shape is a whole component rather than a fixed line, in which
+  case it names the dedicated twin file (`ProbeLifecycle.java` for AEM-PERF-001/002's `@Activate` /
+  `@Deactivate` lifecycle).
 
 `scripts/run-rule-probes.sh` runs both trees and prints one `PAIR OK <rule>` line per pair. A rule
 missing from either side, a positive probe that fires zero or twice, or one finding in a clean twin

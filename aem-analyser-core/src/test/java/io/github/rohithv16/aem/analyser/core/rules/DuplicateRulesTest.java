@@ -66,6 +66,104 @@ class DuplicateRulesTest {
     }
 
     @Test
+    void testAemDup001_selectorSetsThatIntersectCollide() {
+        // Sling treats selectors as alternatives: {a,b} and {b} both serve resourceType.b.html.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.WideSelector", 10, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors={a,b}",
+                        "sling.servlet.extensions=html")),
+                servlet("com.example.NarrowSelector", 20, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors=b",
+                        "sling.servlet.extensions=html"))));
+
+        assertEquals(1, violations.size(), () -> "An intersecting selector set is a conflict: " + violations);
+        assertEquals("DUPLICATE_RESOURCE_TYPE_SERVLET", violations.get(0).subtype());
+        assertTrue(violations.get(0).message().contains("shared selector(s) 'b'"),
+                () -> "The message must name the shared selector: " + violations.get(0).message());
+    }
+
+    @Test
+    void testAemDup001_rankingDifferenceResolvesTheResourceTypeCollision() {
+        // A higher service.ranking resolves the shadowing, so the pair is not a finding.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.RankedWide", 10, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors={a,b}",
+                        "sling.servlet.extensions=html",
+                        "service.ranking=10")),
+                servlet("com.example.RankedNarrow", 20, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors=b",
+                        "sling.servlet.extensions=html"))));
+
+        assertTrue(violations.isEmpty(),
+                () -> "A ranking difference resolves the collision: " + violations);
+    }
+
+    @Test
+    void testAemDup001_defaultSelectorDoesNotCollideWithNamedSelector() {
+        // An omitted selector list is Sling's default entry, not a wildcard.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.DefaultSelector", 10, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.extensions=html")),
+                servlet("com.example.NamedSelector", 20, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors=b",
+                        "sling.servlet.extensions=html"))));
+
+        assertTrue(violations.isEmpty(),
+                () -> "The default selector does not overlap a named selector: " + violations);
+    }
+
+    @Test
+    void testAemDup001_methodSetsThatIntersectCollide() {
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.GetOnly", 10, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors=b",
+                        "sling.servlet.extensions=html",
+                        "sling.servlet.methods=GET")),
+                servlet("com.example.GetAndPost", 20, Set.of(
+                        "sling.servlet.resourceTypes=acme/components/text",
+                        "sling.servlet.selectors=b",
+                        "sling.servlet.extensions=html",
+                        "sling.servlet.methods={GET,POST}"))));
+
+        assertEquals(1, violations.size(), () -> "GET is claimed twice: " + violations);
+        assertTrue(violations.get(0).message().contains("method(s) 'GET'"),
+                () -> "The message must name the shared method: " + violations.get(0).message());
+    }
+
+    private OSGiComponentNode servlet(String fqn, int line, Set<String> properties) {
+        Path file = root.resolve(fqn.substring(fqn.lastIndexOf('.') + 1) + ".java");
+        return new OSGiComponentNode(
+                fqn, fqn, JavaClassNode.Kind.CLASS,
+                Collections.emptySet(), "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                Collections.emptySet(), file,
+                new SourceLocation(file, line, 1),
+                List.of(), OSGiComponentNode.ConfigurationPolicy.OPTIONAL,
+                false, false, Set.of("javax.servlet.Servlet"),
+                Map.of(), null, properties
+        );
+    }
+
+    private List<Violation> evaluateDup001(List<OSGiComponentNode> servlets) {
+        java.util.Map<String, OSGiComponentNode> byFqn = new java.util.LinkedHashMap<>();
+        servlets.forEach(node -> byFqn.put(node.getComponentClassFqn(), node));
+        ReferenceGraphBuilder.GraphBuildResult buildResult = new ReferenceGraphBuilder.GraphBuildResult(
+                new ReferenceGraph(), Collections.emptySet(), Collections.emptySet(),
+                byFqn, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
+                List.of(), null
+        );
+        RuleContext ctx = new RuleContext(buildResult.graph(), buildResult, Collections.emptySet(), null,
+                Collections.emptySet(), root);
+        return new AemDup001Rule().evaluate(ctx);
+    }
+
+    @Test
     void testAemDup002_duplicateOsgiConfig() {
         OSGiConfigNode c1 = new OSGiConfigNode(
                 "cfg1", root.resolve("config/my.service~first.cfg.json"),

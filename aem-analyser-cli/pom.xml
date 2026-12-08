@@ -59,6 +59,17 @@
             </resource>
         </resources>
         <plugins>
+            <!-- jar:jar decides staleness from this module's own classes, but shade replaces that same
+                 file with one that also carries core's classes. A rule fix in core followed by a
+                 `package` without `clean` could therefore re-shade a stale jar and verify the old
+                 code — so the jar is always rebuilt. Costs a second on a warm build. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <forceCreation>true</forceCreation>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>

@@ -26,3 +26,36 @@ class ProbeServletTwo implements Servlet {
     public String getServletInfo() { return "probe-two"; }
     public void destroy() { }
 }
+
+// Clean twin of the intersecting-selector probe: the same overlapping tuples, but service.ranking
+// differs (10 vs Sling's default 0), so the higher ranking resolves the shadowing and the pair must
+// stay silent. The class above also proves that an omitted selector list is the default entry and
+// does not collide with a named selector.
+@Component(service = Servlet.class,
+        property = {"sling.servlet.resourceTypes=probe/components/probe",
+                "sling.servlet.selectors={a,b}",
+                "sling.servlet.extensions=html",
+                "service.ranking=10"})
+class ProbeRankedWideSelectorServlet implements Servlet {
+    public void init(javax.servlet.ServletConfig config) { }
+    public javax.servlet.ServletConfig getServletConfig() { return null; }
+    public void service(javax.servlet.ServletRequest req, javax.servlet.ServletResponse res) {
+        res.setCharacterEncoding("UTF-8");
+    }
+    public String getServletInfo() { return "probe-ranked-wide-selectors"; }
+    public void destroy() { }
+}
+
+@Component(service = Servlet.class,
+        property = {"sling.servlet.resourceTypes=probe/components/probe",
+                "sling.servlet.selectors=b",
+                "sling.servlet.extensions=html"})
+class ProbeRankedNarrowSelectorServlet implements Servlet {
+    public void init(javax.servlet.ServletConfig config) { }
+    public javax.servlet.ServletConfig getServletConfig() { return null; }
+    public void service(javax.servlet.ServletRequest req, javax.servlet.ServletResponse res) {
+        res.setBufferSize(1024);
+    }
+    public String getServletInfo() { return "probe-ranked-narrow-selectors"; }
+    public void destroy() { }
+}
