@@ -552,6 +552,50 @@ class HtmlReportExporterTest {
         assertTrue(styles.contains("background: var(--ink-2); color: var(--paper)"), styles);
     }
 
+    /**
+     * The initial sort is severity ascending. Announcing that in the static markup means it is true
+     * before the script runs (and when it is blocked), instead of only after updateSortIndicators().
+     */
+    @Test
+    void sortableHeadersDeclareTheirInitialSortState() {
+        String html = reportWithOneFinding();
+
+        assertTrue(html.contains("data-sort=\"severity\" tabindex=\"0\" aria-sort=\"ascending\""), html);
+        assertTrue(html.contains("data-sort=\"rule\" tabindex=\"0\" aria-sort=\"none\""), html);
+        assertTrue(html.contains("data-sort=\"path\" tabindex=\"0\" aria-sort=\"none\""), html);
+    }
+
+    /** A table with no caption has no accessible name, so it is not a destination in AT. */
+    @Test
+    void everyTableHasACaption() {
+        AnalysisReport report = new AnalysisReport(Path.of("/workspace/project"), Map.of(),
+                List.of(violation("AEM-DEAD-001", "message", 1)), 10,
+                CoverageReport.notFound(), new CodeMetrics(0, 0, 0, 0, 0, 0.0),
+                List.of(new AnalysisDiagnostic(DiagnosticKind.JAVA_PARSE_ERROR, "core/Bad.java", "boom", 3)));
+        String html = new HtmlReportExporter(java.time.Clock.systemUTC(), 5000,
+                List.of(new RunSummary("2026-01-01T00:00:00Z", "1.0.0", 1, 0, 1, 0, 0.0, 10)))
+                .generateHtml(report);
+
+        int tables = occurrences(html, "<table");
+        int captions = occurrences(html, "<caption class=\"visually-hidden\">");
+        assertEquals(tables, captions, "every table needs a caption:\n" + html);
+        assertTrue(html.contains("<caption class=\"visually-hidden\">Active findings, sortable by "
+                + "severity, rule and location</caption>"), html);
+    }
+
+    /** A bar chart exposed as an image must say what the bars add up to, not just what they are. */
+    @Test
+    void severityBarLabelCarriesTheCounts() {
+        Violation error = new Violation("AEM-SEC-001", Severity.ERROR, null, "boom", "core/A.java",
+                new TextRegion(1, 1, 1, 5), null, null, List.of());
+        AnalysisReport report = new AnalysisReport(Path.of("/workspace/project"), Map.of(),
+                List.of(error, violation("AEM-PERF-001", "warn", 2), violation("AEM-PERF-001", "warn", 3)), 10);
+
+        String html = new HtmlReportExporter().generateHtml(report);
+
+        assertTrue(html.contains("aria-label=\"Severity distribution: 1 error, 2 warnings, 0 info\""), html);
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String reportWithOneFinding() {

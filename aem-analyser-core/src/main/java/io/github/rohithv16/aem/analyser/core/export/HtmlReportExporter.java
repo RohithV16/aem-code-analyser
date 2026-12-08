@@ -365,7 +365,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("      <p class=\"panel__hint\">Every rule links to its explanation and fix.</p>\n")
                 .append("    </div>\n");
 
-        sb.append("    <div class=\"toolbar\" role=\"toolbar\" aria-label=\"Finding filters\">\n");
+        sb.append("    <div class=\"toolbar\" role=\"group\" aria-label=\"Finding filters\">\n");
         sb.append("      <input type=\"search\" id=\"searchInput\" class=\"search\" ")
                 .append("placeholder=\"Search file, rule, message or keyword\" aria-label=\"Search findings\">\n");
         sb.append("      <div class=\"chips\" role=\"group\" aria-label=\"Severity\">\n");
@@ -395,13 +395,19 @@ public final class HtmlReportExporter implements ReportExporter {
         sb.append("      <span id=\"resultCount\" class=\"result-count\" aria-live=\"polite\"></span>\n");
         sb.append("    </div>\n");
 
-        sb.append("    <div class=\"table-scroll\">\n    <table id=\"violationsTable\">\n      <thead>\n")
+        sb.append("    <div class=\"table-scroll\">\n    <table id=\"violationsTable\">\n")
+                .append("      <caption class=\"visually-hidden\">Active findings, sortable by severity, ")
+                .append("rule and location</caption>\n")
+                .append("      <thead>\n")
                 .append("        <tr>\n")
-                .append("          <th scope=\"col\" class=\"sortable sev\" data-sort=\"severity\" tabindex=\"0\">")
+                .append("          <th scope=\"col\" class=\"sortable sev\" data-sort=\"severity\" ")
+                .append("tabindex=\"0\" aria-sort=\"ascending\">")
                 .append("Severity <span class=\"sort-indicator\"></span></th>\n")
-                .append("          <th scope=\"col\" class=\"sortable rule\" data-sort=\"rule\" tabindex=\"0\">")
+                .append("          <th scope=\"col\" class=\"sortable rule\" data-sort=\"rule\" ")
+                .append("tabindex=\"0\" aria-sort=\"none\">")
                 .append("Rule <span class=\"sort-indicator\"></span></th>\n")
-                .append("          <th scope=\"col\" class=\"sortable\" data-sort=\"path\" tabindex=\"0\">")
+                .append("          <th scope=\"col\" class=\"sortable\" data-sort=\"path\" ")
+                .append("tabindex=\"0\" aria-sort=\"none\">")
                 .append("Location <span class=\"sort-indicator\"></span></th>\n")
                 .append("          <th scope=\"col\">Finding and fix</th>\n")
                 .append("        </tr>\n      </thead>\n      <tbody>\n");
@@ -500,6 +506,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("      <h2>Rules in this report</h2>\n")
                 .append("      <p class=\"panel__hint\">Ordered by number of findings.</p>\n    </div>\n");
         sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                .append("      <caption class=\"visually-hidden\">Rules in this report</caption>\n")
                 .append("      <thead><tr><th scope=\"col\">Rule</th><th scope=\"col\">Findings</th>")
                 .append("<th scope=\"col\">Worst severity</th><th scope=\"col\">Fix</th></tr></thead>\n")
                 .append("      <tbody>\n");
@@ -532,7 +539,11 @@ public final class HtmlReportExporter implements ReportExporter {
 
         sb.append("      <div class=\"stat\">\n        <h3>Severity</h3>\n");
         if (total > 0) {
-            sb.append("        <div class=\"bar\" role=\"img\" aria-label=\"Severity distribution\">");
+            String barLabel = plural(errors, "error", "errors") + ", "
+                    + plural(warnings, "warning", "warnings") + ", "
+                    + plural(infos, "info", "info");
+            sb.append("        <div class=\"bar\" role=\"img\" aria-label=\"Severity distribution: ")
+                    .append(barLabel).append("\">");
             if (errors > 0) {
                 sb.append("<span class=\"bar--error\" style=\"width:").append(percent(errors, total))
                         .append("%\"></span>");
@@ -583,6 +594,7 @@ public final class HtmlReportExporter implements ReportExporter {
             sb.append("  <div class=\"panel\">\n    <div class=\"panel__head\"><h2>Run history <span class=\"count\">")
                     .append(history.size()).append("</span></h2></div>\n")
                     .append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Run history</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Run</th><th scope=\"col\">Findings</th>")
                     .append("<th scope=\"col\">Errors</th><th scope=\"col\">Warnings</th><th scope=\"col\">Info</th>")
                     .append("<th scope=\"col\">Duplication</th><th scope=\"col\">Duration</th></tr></thead>\n")
@@ -650,6 +662,7 @@ public final class HtmlReportExporter implements ReportExporter {
                     .append("<div>No parser or scan diagnostics: every discovered file was analysed.</div></div>\n");
         } else {
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Run diagnostics</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Kind</th><th scope=\"col\">Location</th>")
                     .append("<th scope=\"col\">Detail</th></tr></thead>\n      <tbody>\n");
             for (var diagnostic : report.diagnostics()) {
@@ -677,6 +690,7 @@ public final class HtmlReportExporter implements ReportExporter {
                     .append("<div>No findings are suppressed by a baseline or an inline directive.</div></div>\n");
         } else {
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Accepted findings</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Origin</th><th scope=\"col\">Rule</th>")
                     .append("<th scope=\"col\">Location</th>")
                     .append("<th scope=\"col\">Message</th></tr></thead>\n      <tbody>\n");
@@ -706,6 +720,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append(metrics.duplicateClasses().size()).append("</span></h2>\n")
                 .append("      <p class=\"panel__hint\">From the embedded PMD CPD scan.</p>\n    </div>\n");
         sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                .append("      <caption class=\"visually-hidden\">Classes with duplicated code</caption>\n")
                 .append("      <thead><tr><th scope=\"col\">Class</th><th scope=\"col\">File</th>")
                 .append("<th scope=\"col\">Duplicated lines</th><th scope=\"col\">Share of class</th></tr></thead>\n")
                 .append("      <tbody>\n");
@@ -730,6 +745,7 @@ public final class HtmlReportExporter implements ReportExporter {
                     .append("      <p class=\"panel__hint\">Duplicate and original location for each clone.</p>\n")
                     .append("    </div>\n");
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Duplicate blocks</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Kind</th><th scope=\"col\">Duplicate</th>")
                     .append("<th scope=\"col\">Original</th><th scope=\"col\">Lines</th>")
                     .append("<th scope=\"col\">Code lines</th><th scope=\"col\">Tokens</th>")
@@ -801,6 +817,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("      <p class=\"panel__hint\">Deterministic repairs that <span class=\"mono\">--fix")
                 .append("</span> applies in place.</p>\n    </div>\n");
         sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                .append("      <caption class=\"visually-hidden\">Safe automated fixes</caption>\n")
                 .append("      <thead><tr><th scope=\"col\">SonarJava rule</th>")
                 .append("<th scope=\"col\">What it rewrites</th></tr></thead>\n      <tbody>\n")
                 .append("        <tr><td class=\"mono\">java:S1128</td><td>Removes redundant duplicate import ")
