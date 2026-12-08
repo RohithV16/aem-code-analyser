@@ -272,7 +272,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                     try {
                         if (Files.size(file) > context.maxFileSizeBytes()) {
                             diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
-                                    file, "exceeds " + (context.maxFileSizeBytes() / (1024 * 1024)) + " MiB");
+                                    file, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(context.maxFileSizeBytes()));
                         } else if (isChanged(context, file)) {
                             javaFiles.add(file);
                         }
@@ -372,7 +372,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                 try {
                     if (Files.size(configPath) > context.maxFileSizeBytes()) {
                         diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
-                                configPath, "exceeds " + (context.maxFileSizeBytes() / (1024 * 1024)) + " MiB");
+                                configPath, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(context.maxFileSizeBytes()));
                         continue;
                     }
                 } catch (IOException e) {
