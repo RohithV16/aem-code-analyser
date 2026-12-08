@@ -54,8 +54,9 @@ public final class ConsoleReportFormatter implements ReportExporter {
      * @param colorEnabled ANSI colors
      * @param groupBy      how findings are listed
      * @param reportPaths  report files written by this run, shown in the triage block
-     * @param reproducible a fixed report clock is installed: the wall-clock duration is omitted so
-     *                     the same tree yields identical bytes
+     * @param reproducible a fixed report clock is installed: every wall-clock number (the run
+     *                     duration and the per-phase timings) is omitted so the same tree yields
+     *                     identical bytes
      */
     public ConsoleReportFormatter(boolean colorEnabled, ConsoleGroupBy groupBy, List<String> reportPaths,
                                   boolean reproducible) {
@@ -137,7 +138,9 @@ public final class ConsoleReportFormatter implements ReportExporter {
         }
 
         // Per-phase wall-clock so the slow phase in a large scan is visible instead of inferred.
-        if (!report.phaseMillis().isEmpty()) {
+        // Omitted under a fixed report clock: the numbers differ on every run, and the flag promises
+        // identical bytes from the same tree in every format, the console report included (#118).
+        if (!reproducible && !report.phaseMillis().isEmpty()) {
             sb.append(" Phases: ");
             String separator = "";
             for (var phase : report.phaseMillis().entrySet()) {

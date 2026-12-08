@@ -249,6 +249,26 @@ class ConsoleReportFormatterTest {
         assertFalse(out.contains("6.4 s"), out);
     }
 
+    /**
+     * Issue #118: the per-phase millisecond line is wall-clock too, so a fixed report clock has to
+     * drop it as well; otherwise two runs over the same tree differ on stdout.
+     */
+    @Test
+    void reproducibleRunOmitsThePerPhaseTimings() throws Exception {
+        AnalysisReport report = new AnalysisReport(Path.of("/dummy/root"), Map.of(),
+                List.of(error()), 6400)
+                .withPhaseMillis(Map.of("parse", 879L, "rules", 734L));
+
+        StringWriter liveWriter = new StringWriter();
+        new ConsoleReportFormatter(false, ConsoleGroupBy.NONE, List.of(), false).export(report, liveWriter);
+        assertTrue(liveWriter.toString().contains("Phases:"), liveWriter.toString());
+        assertTrue(liveWriter.toString().contains("parse 879 ms"), liveWriter.toString());
+
+        StringWriter fixedWriter = new StringWriter();
+        new ConsoleReportFormatter(false, ConsoleGroupBy.NONE, List.of(), true).export(report, fixedWriter);
+        assertFalse(fixedWriter.toString().contains("Phases:"), fixedWriter.toString());
+    }
+
     private static Violation violation(String ruleId, Severity severity, String path, int line) {
         return new Violation(ruleId, severity, null, "message at " + path + ":" + line, path,
                 new TextRegion(line, 1, line, 10), null, null, List.of());

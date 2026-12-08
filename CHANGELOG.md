@@ -203,6 +203,11 @@ All notable changes to this project are documented here. The format follows
   order. Two `java:S1186` findings on different methods in one class now carry two fingerprints, and
   the same finding carries the same value in all three formats.
 
+- **`--report-epoch` makes the console report reproducible too.** The default CONSOLE report ended
+  with a `Phases: … ms` line, so three runs over one tree with `SOURCE_DATE_EPOCH` set produced
+  three hashes while the JSON and SARIF files were byte-identical. A fixed report clock now omits
+  the per-phase timings from the report; `-v` still prints them on stderr, where the numbers belong.
+
 ## [1.0.10] — 2026-11-16
 
 ### Added

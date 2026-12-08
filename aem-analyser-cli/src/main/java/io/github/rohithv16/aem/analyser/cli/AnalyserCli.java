@@ -121,7 +121,8 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
 
     @Option(names = {"--report-epoch"}, paramLabel = "UNIX_SECONDS",
             description = "Fixed report timestamp in Unix seconds (also read from SOURCE_DATE_EPOCH). "
-                    + "Reports then omit the wall-clock duration, so the same tree produces identical bytes.")
+                    + "Reports then omit every wall-clock number (duration and per-phase timings), so the same "
+                    + "tree produces identical bytes.")
     private String reportEpochOption;
 
     @Option(names = {"-v", "--verbose"},
@@ -700,6 +701,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         printQualityGate(report);
         GateVerdict verdict = evaluateGate(report);
         export(report.withGateVerdict(verdict), reportFormats, history, consoleGroupBy, reportClock);
+        printPhaseTimings(report);
         printDiagnostics(report);
         return verdict.exitCode();
     }
@@ -1036,6 +1038,21 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             throw new IllegalArgumentException("Could not read the imported report or map: "
                     + FailureMessage.oneLine(unreadable) + ". Both must be readable files.");
         }
+    }
+
+    /**
+     * Per-phase wall-clock durations, on the diagnostic channel only. They are a property of this
+     * machine and this run, so they must never enter a report: a fixed {@code --report-epoch} has to
+     * yield identical bytes, and {@code -v} is where the numbers belong (#118).
+     */
+    private void printPhaseTimings(AnalysisReport report) {
+        if (!verbose || report.phaseMillis().isEmpty()) {
+            return;
+        }
+        StringBuilder line = new StringBuilder("[INFO] Phase timings:");
+        report.phaseMillis().forEach((phase, millis) ->
+                line.append(' ').append(phase).append(' ').append(millis).append(" ms \u00b7"));
+        progress(line.substring(0, line.length() - 2));
     }
 
     private void printDiagnostics(AnalysisReport report) {
