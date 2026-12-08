@@ -1,0 +1,606 @@
+---
+layout: default
+nav: ci
+title: "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar"
+description: "Copy-paste pipelines for the four CI systems the analyser writes reports for — GitHub Actions, GitLab CI, Jenkins and Azure Pipelines — plus the SonarQube generic issue import and the gate policy that keeps a baseline shrinking."
+---
+
+<div class="shell prose">
+
+  <p class="eyebrow">Pipelines · five consumers, one verdict</p>
+  <h1>CI recipes for the four systems the analyser already speaks to</h1>
+  <p class="lede">
+    The analyser writes native reports, not a generic log: annotations GitHub renders on the diff,
+    a Code Climate document GitLab turns into a merge-request widget, JUnit XML Jenkins and Azure
+    show on the test tab, and the SonarQube generic issue format. This page is the wiring for each,
+    and the gate policy underneath. Every command and every quoted report below was run against
+    <code>validation/reactor</code> with the jar this build produces.
+  </p>
+
+  <div class="callout">
+    <p>
+      <strong>The one rule.</strong> Run the <code>check</code> goal or the CLI; never run the Maven
+      <code>report</code> goal in a pipeline. <code>report</code> writes the same files and always
+      exits <code>0</code>, so a pipeline built on it can never turn red.
+    </p>
+  </div>
+
+  <section id="formats">
+    <h2>What each format writes</h2>
+    <p>
+      File names are fixed by <code>ReportFormat</code>; <code>--output</code> selects where they go.
+      A path that looks like a report file — an extension, or one of the canonical names above — is
+      written as that file, and any other requested format goes beside it under its own name; an
+      extensionless path is a directory. (The Maven plugin additionally treats
+      <code>outputFile</code> as a single file whenever exactly one format is configured.) The
+      recipes below keep a directory so every later step can address the reports by name.
+    </p>
+    <div class="table-wrap">
+      <table class="table--compact">
+        <thead>
+          <tr><th scope="col">Format</th><th scope="col">File written</th><th scope="col">Consumer</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="mono">GITHUB</td><td><code>github-annotations.txt</code></td><td>GitHub Actions annotations (<code>::warning file=…</code>)</td></tr>
+          <tr><td class="mono">SARIF</td><td><code>aem-analyser.sarif</code></td><td>GitHub code scanning, Azure DevOps, any SARIF viewer</td></tr>
+          <tr><td class="mono">GITLAB</td><td><code>gitlab-code-quality.json</code></td><td>GitLab Code Quality MR widget</td></tr>
+          <tr><td class="mono">JUNIT</td><td><code>aem-analyser-junit.xml</code></td><td>Jenkins, GitLab and Azure test tabs</td></tr>
+          <tr><td class="mono">AZURE</td><td><code>azure-pipelines.log</code></td><td>Azure Pipelines inline annotations (<code>##vso[task.logissue]</code>)</td></tr>
+          <tr><td class="mono">SONAR</td><td><code>sonar-aem-analyser-report.json</code></td><td>SonarQube generic issue import</td></tr>
+          <tr><td class="mono">JSON</td><td><code>aem-analyser-report.json</code></td><td>Neutral machine-readable document (counts, gate verdict)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">
+      The HTML dashboard is written on every run unless <code>--no-html</code> is passed, even when
+      <code>HTML</code> is not in <code>--format</code>.
+    </p>
+  </section>
+
+  <section id="github-actions">
+    <h2>GitHub Actions: the composite action</h2>
+    <p>
+      <code>RohithV16/aem-code-analyser@v1</code> sets up the JDK, runs the plugin's
+      <code>check</code> goal, emits native annotations, appends a severity table to the job summary
+      and uploads the SARIF when the job grants it. Two steps are a complete gate:
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">.github/workflows/quality.yml</span></div>
+<pre><code>name: Quality
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write   # lets the action upload the SARIF
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: RohithV16/aem-code-analyser@v1
+        with:
+          fail-on: ERROR
+          baseline: .aem-analyser-baseline.json</code></pre>
+    </div>
+
+    <p>
+      <code>fail-on</code> accepts <code>NONE</code>, <code>ERROR</code>, <code>WARNING</code> or
+      <code>INFO</code> and defaults to <code>ERROR</code>. <code>baseline</code> is relative to the
+      working directory; an empty value picks up <code>.aem-analyser-baseline.json</code> when the
+      project has one. <code>formats</code> defaults to <code>GITHUB,SARIF,HTML</code>, and
+      <code>version</code> pins the plugin the action invokes (<code>1.0.10</code> at the time of
+      writing), so a tag pins the action and the plugin together.
+    </p>
+
+    <h3>The annotation behaviour</h3>
+    <p>
+      GitHub annotations are logging commands written to the job log. The action runs the
+      annotation file through <code>cat</code>, and for a non-root <code>working-directory</code> it
+      prefixes each <code>file=</code> path with that directory — GitHub resolves annotation paths
+      against the workspace root, not the analysed subdirectory. This is the stream the fixture
+      produces (first three lines, verbatim):
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">github-annotations.txt · head</span></div>
+<pre><code>::warning file=bundle/src/main/java/com/acme/servlet/OneServlet.java,line=4,col=1,title=AEM-QUAL-001::Servlet 'com.acme.servlet.OneServlet' is registered with absolute path(s) '/bin/acme/dup'. Cloud Manager rule CQBP-75 requires registering servlets by resourceType ('sling.servlet.resourceTypes'). Remediation: Bind servlet using 'sling.servlet.resourceTypes' instead of 'sling.servlet.paths' to ensure JCR ACL enforcement, vanity path resolution, and cacheability.
+::warning file=bundle/src/main/java/com/acme/servlet/Redirects.java,line=13,col=1,title=AEM-SEC-002::Redirect target is not a constant and may be user-controlled. Remediation: Validate the target against an allowlist and never pass request parameters directly into redirects or outbound HTTP clients.
+::error file=bundle/src/main/java/com/acme/servlet/ThreeServlet.java,line=4,col=1,title=AEM-DUP-001::Servlet 'com.acme.servlet.ThreeServlet' conflicts with 'com.acme.servlet.OneServlet': both claim sling.servlet.paths = '/bin/acme/dup' with identical service.ranking (0). Remediation: Differentiate servlet paths or assign explicit service.ranking to define precedence.</code></pre>
+    </div>
+
+    <p>
+      The <code>upload-sarif</code> input is <code>auto</code> by default: the action probes the
+      code-scanning API with <code>github.token</code>. A <code>200</code> uploads; a
+      <code>403</code>/<code>404</code> means code scanning is off or the job did not grant
+      <code>security-events: write</code>, so the upload is skipped with a notice and the gate result
+      is unchanged; a <code>401</code> fails the step rather than pretending code scanning is
+      unavailable. Set <code>upload-sarif: false</code> to skip the probe entirely, or
+      <code>true</code> to require the upload.
+    </p>
+
+    <p class="muted">
+      Verified against the built action and a local run: the quoted annotation lines are the first
+      three records of <code>github-annotations.txt</code> written from
+      <code>validation/reactor</code> (10 findings: 4 errors, 5 warnings, 1 info).
+    </p>
+
+    <h3>Raw Maven variant</h3>
+    <p>
+      Without the action, the same gate is one goal. The properties are the plugin's own; do not
+      rename them to CLI flags.
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">.github/workflows/quality-maven.yml</span></div>
+<pre><code>name: Quality
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Analyse and gate
+        run: |
+          mvn -B -ntp io.github.rohithv16:aem-analyser-maven-plugin:1.0.10:check \
+            -Daem-analyser.failOn=ERROR \
+            -Daem-analyser.formats=GITHUB,SARIF,HTML \
+            -Daem-analyser.outputFile=target/aem-analyser
+
+      - name: Annotate the diff
+        if: always()
+        run: cat target/aem-analyser/github-annotations.txt
+
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: target/aem-analyser/aem-analyser.sarif
+          category: aem-code-analyser</code></pre>
+    </div>
+
+    <p class="muted">
+      Both the annotation and upload steps use <code>if: always()</code>: the gate fails the job
+      first, and the reports are written before that verdict, so they are still on disk.
+    </p>
+  </section>
+
+  <section id="gitlab-ci">
+    <h2>GitLab CI: the Code Quality widget</h2>
+    <p>
+      GitLab reads Code Climate JSON, which is exactly what <code>GITLAB</code> writes. Declare both
+      reports under <code>artifacts:reports</code>, with <code>when: always</code> so a failed gate
+      still publishes them.
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">.gitlab-ci.yml</span></div>
+<pre><code>stages: [quality]
+
+aem-code-analyser:
+  stage: quality
+  image: maven:3.9-eclipse-temurin-21
+  script:
+    - mvn -B -ntp io.github.rohithv16:aem-analyser-maven-plugin:1.0.10:check
+        -Daem-analyser.failOn=ERROR
+        -Daem-analyser.formats=GITLAB,JUNIT
+        -Daem-analyser.outputFile=target/aem-analyser
+  artifacts:
+    when: always
+    reports:
+      codequality: target/aem-analyser/gitlab-code-quality.json
+      junit: target/aem-analyser/aem-analyser-junit.xml</code></pre>
+    </div>
+
+    <p>
+      Those two paths are the tool's fixed file names, not a convention you choose:
+      <code>gitlab-code-quality.json</code> and <code>aem-analyser-junit.xml</code>. The Code
+      Quality report is a top-level JSON array; this is the head of the fixture's array (first entry,
+      then the start of the second):
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">gitlab-code-quality.json · head</span></div>
+<pre><code>[ {
+  "description" : "Servlet 'com.acme.servlet.OneServlet' is registered with absolute path(s) '/bin/acme/dup'. Cloud Manager rule CQBP-75 requires registering servlets by resourceType ('sling.servlet.resourceTypes'). Bind servlet using 'sling.servlet.resourceTypes' instead of 'sling.servlet.paths' to ensure JCR ACL enforcement, vanity path resolution, and cacheability.",
+  "check_name" : "AEM-QUAL-001",
+  "fingerprint" : "04396f442de043c3",
+  "severity" : "major",
+  "location" : {
+    "path" : "bundle/src/main/java/com/acme/servlet/OneServlet.java",
+    "lines" : {
+      "begin" : 4
+    }
+  }
+}, {
+  "description" : "Redirect target is not a constant and may be user-controlled. Validate the target against an allowlist and never pass request parameters directly into redirects or outbound HTTP clients.",</code></pre>
+    </div>
+
+    <p>
+      <strong>The fingerprint is the contract.</strong> GitLab keys a code-quality issue by its
+      <code>fingerprint</code>: an MR comment follows the finding, a dismissal sticks, and a
+      re-posted run does not duplicate the widget. The exporter therefore hashes
+      <code>ruleId|subtype|path|message</code> — line and column are deliberately excluded, so moving
+      code does not mint a new issue — and appends <code>:2</code>, <code>:3</code>… when two findings
+      genuinely share that identity, because GitLab would otherwise collapse them into one. The same
+      ordered identity list feeds the JSON report, SARIF and the baseline, so all four agree.
+    </p>
+
+    <p>
+      The JUnit file is the test-tab report: one <code>&lt;testcase&gt;</code> per finding,
+      <code>classname</code> is the rule id, <code>name</code> is <code>file:line</code>. ERROR and
+      WARNING carry <code>&lt;failure&gt;</code>, INFO is <code>&lt;skipped/&gt;</code>. The fixture
+      writes:
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">aem-analyser-junit.xml · first test case</span></div>
+<pre><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;testsuite name="aem-code-analyser" tests="10" failures="9" errors="0" skipped="1" time="0"&gt;
+  &lt;testcase classname="AEM-QUAL-001" name="bundle/src/main/java/com/acme/servlet/OneServlet.java:4" time="0"&gt;
+    &lt;failure type="WARNING" message="Servlet &amp;apos;com.acme.servlet.OneServlet&amp;apos; is registered with absolute path(s) &amp;apos;/bin/acme/dup&amp;apos;. Cloud Manager rule CQBP-75 requires registering servlets by resourceType (&amp;apos;sling.servlet.resourceTypes&amp;apos;)."&gt;Servlet 'com.acme.servlet.OneServlet' is registered with absolute path(s) '/bin/acme/dup'. Cloud Manager rule CQBP-75 requires registering servlets by resourceType ('sling.servlet.resourceTypes').
+Remediation: Bind servlet using 'sling.servlet.resourceTypes' instead of 'sling.servlet.paths' to ensure JCR ACL enforcement, vanity path resolution, and cacheability.&lt;/failure&gt;
+    &lt;system-out&gt;rule=AEM-QUAL-001 targetPid=/bin/acme/dup&lt;/system-out&gt;
+  &lt;/testcase&gt;</code></pre>
+    </div>
+
+    <p class="muted">
+      Verified: both files were produced by one run over <code>validation/reactor</code>; the counts
+      and the fingerprint value above are copied from that output. The suite has no clock or duration,
+      so an unchanged tree produces byte-identical JUnit XML.
+    </p>
+  </section>
+
+  <section id="jenkins">
+    <h2>Jenkins: JUnit publisher plus a gate step</h2>
+    <p>
+      Jenkins has no job-summary format to feed, so the useful half is the JUnit report — it puts
+      findings on the build's Test Result page instead of one red log block. The CLI is the shortest
+      install route; <code>install.sh</code> verifies the jar against the release's
+      <code>SHA256SUMS.txt</code> and writes a launcher to
+      <code>$HOME/.local/bin/aem-analyser</code>.
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">Jenkinsfile</span></div>
+<pre><code>pipeline {
+  agent any
+  stages {
+    stage('AEM Code Analyser') {
+      steps {
+        sh '''
+          set -eu
+          curl -fsSLO https://raw.githubusercontent.com/RohithV16/aem-code-analyser/main/install.sh
+          sh install.sh --version 1.0.10
+          export PATH="$HOME/.local/bin:$PATH"
+          aem-analyser . --fail-on ERROR \
+            --format GITHUB,GITLAB,JUNIT,SONAR \
+            --output target/aem-analyser
+        '''
+      }
+      post {
+        always {
+          junit 'target/aem-analyser/aem-analyser-junit.xml'
+        }
+      }
+    }
+  }
+}</code></pre>
+    </div>
+
+    <p>
+      <code>--fail-on ERROR</code> exits <code>1</code> when a new error-severity finding survives
+      the baseline, which fails the stage; the <code>post { always { … } }</code> block still
+      publishes the report, because reports are written before the gate decides. The launcher honours
+      <code>JAVA_HOME</code> and needs Java 21, so set a JDK on the agent rather than relying on the
+      shell's default.
+    </p>
+
+    <p class="muted">
+      The report the publisher reads is the same JUnit document quoted in the GitLab section:
+      <code>tests="10" failures="9" errors="0" skipped="1"</code> on the fixture.
+    </p>
+  </section>
+
+  <section id="azure-pipelines">
+    <h2>Azure Pipelines: logging commands</h2>
+    <p>
+      The <code>AZURE</code> format writes Azure's logging commands —
+      <code>##vso[task.logissue type=…;sourcepath=…;linenumber=…;columnnumber=…;code=…]</code> — which
+      Azure turns into inline annotations on the build summary when they reach the task log. Write the
+      file, then <code>cat</code> it in a step that always runs.
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">azure-pipelines.yml</span></div>
+<pre><code>trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: JavaToolInstaller@0
+    inputs:
+      versionSpec: '21'
+      jdkArchitectureOption: x64
+      jdkSourceOption: PreInstalled
+
+  - bash: |
+      mvn -B -ntp io.github.rohithv16:aem-analyser-maven-plugin:1.0.10:check \
+        -Daem-analyser.failOn=ERROR \
+        -Daem-analyser.formats=AZURE,JUNIT,SARIF,HTML \
+        -Daem-analyser.outputFile=$(Build.SourcesDirectory)/target/aem-analyser
+    displayName: AEM Code Analyser gate
+    failOnStderr: false
+
+  - bash: cat target/aem-analyser/azure-pipelines.log
+    displayName: Publish AEM annotations
+    condition: always()
+
+  - task: PublishTestResults@2
+    condition: always()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: '**/aem-analyser-junit.xml'</code></pre>
+    </div>
+
+    <p>
+      <code>failOnStderr: false</code> is deliberate intent (the Bash task already defaults to
+      false). The analyser reports the gate verdict with its exit code, not by writing to stderr; the
+      gate-failed fixture run writes 107 lines to stdout and nothing to stderr. Turning
+      <code>failOnStderr</code> on would only add a second, unrelated failure mode for any diagnostic
+      a future version prints on stderr — the exit code is already the contract (<code>1</code> gate
+      failed, <code>2</code> usage, <code>3</code> internal). The first three lines Azure consumes
+      are:
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">azure-pipelines.log · head</span></div>
+<pre><code>##vso[task.logissue type=warning;sourcepath=bundle/src/main/java/com/acme/servlet/OneServlet.java;linenumber=4;columnnumber=1;code=AEM-QUAL-001]Servlet 'com.acme.servlet.OneServlet' is registered with absolute path(s) '/bin/acme/dup'. Cloud Manager rule CQBP-75 requires registering servlets by resourceType ('sling.servlet.resourceTypes').
+##vso[task.logissue type=warning;sourcepath=bundle/src/main/java/com/acme/servlet/Redirects.java;linenumber=13;columnnumber=1;code=AEM-SEC-002]Redirect target is not a constant and may be user-controlled.
+##vso[task.logissue type=error;sourcepath=bundle/src/main/java/com/acme/servlet/ThreeServlet.java;linenumber=4;columnnumber=1;code=AEM-DUP-001]Servlet 'com.acme.servlet.ThreeServlet' conflicts with 'com.acme.servlet.OneServlet': both claim sling.servlet.paths = '/bin/acme/dup' with identical service.ranking (0).</code></pre>
+    </div>
+
+    <p class="muted">
+      Verified from the fixture run: severity maps ERROR→<code>error</code>,
+      WARNING→<code>warning</code>, INFO→<code>info</code>; paths stay reactor-relative, and
+      <code>%</code>, <code>;</code>, <code>]</code> in a path or rule id are percent-escaped by the
+      exporter.
+    </p>
+  </section>
+
+  <section id="gate-policy">
+    <h2>Gate policy: start at ERROR, ratchet to WARNING</h2>
+    <p>
+      The gate is one verdict computed once per run by
+      <code>AnalyserCli.evaluateGate()</code>: the console block, the dashboard and the process exit
+      code all read it. That makes the rollout a policy decision, not a wiring one. The sequence that
+      works:
+    </p>
+
+    <ol>
+      <li>
+        <strong>Freeze today, gate errors.</strong> Write the baseline once, commit it, and run with
+        <code>--fail-on ERROR</code>. Nothing existing turns the build red; a new error does.
+        <div class="code code--shell">
+          <div class="code__bar"><span class="code__label">bash · once, then commit</span></div>
+<pre><code>java -jar aem-analyser-cli.jar . --update-baseline
+git add .aem-analyser-baseline.json
+java -jar aem-analyser-cli.jar . --fail-on ERROR</code></pre>
+        </div>
+      </li>
+      <li>
+        <strong>Pay the debt down visibly.</strong> <code>--baseline-report</code> keeps accepted
+        findings in the dashboard at INFO, so the team can see the list shrinking without the build
+        failing on it.
+      </li>
+      <li>
+        <strong>Ratchet when the baseline stops growing.</strong> Once new errors are rare and the
+        warning list is flat, switch the committed gate to <code>WARNING</code>: the existing warnings
+        are already in the baseline, so the build stays green, and the next new warning fails it. This
+        is the point of a baseline — it turns a severity threshold into a no-regression ratchet.
+      </li>
+    </ol>
+
+    <p>
+      The evidence for each step is a real run. The fully baselined fixture exits <code>0</code>. With
+      the four errors downgraded out of the way
+      (<code>--severity AEM-DUP-001=WARNING --severity AEM-DEAD-001=WARNING</code>), a plain
+      <code>--fail-on WARNING</code> fails on the remaining warnings:
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">console output · head</span></div>
+<pre><code>================================================================================
+ AEM CODE ANALYSER — GATE FAILED
+ findings at or above --fail-on WARNING detected.
+ Total Violations: 10 (0 Errors, 9 Warnings, 1 Info) · 0.5 s · 4 modules
+ Hotspots: bundle/src/main/java/com/acme/servlet/ThreeServlet.java (2)  bundle/src/main/java/com/acme/servlet/TwoServlet.java (2)  bundle/src/main/java/com/acme/servlet/OneServlet.java (1)</code></pre>
+    </div>
+    <div class="code">
+      <div class="code__bar"><span class="code__label">console output · tail</span></div>
+<pre><code>--------------------------------------------------------------------------------
+GATE FAILED: findings at or above --fail-on WARNING detected.
+================================================================================</code></pre>
+    </div>
+
+    <h3><code>--max-warnings</code> is a ceiling, not a suggestion</h3>
+    <p>
+      Thresholds are evaluated before the report-only branch of <code>evaluateGate()</code>, so
+      <code>--max-warnings</code>, <code>--max-duplication</code> and <code>--min-coverage</code>
+      still fail a build under <code>--fail-on NONE</code>. That makes
+      <code>NONE</code> + <code>--max-warnings N</code> a usable ratchet for a team that is not ready
+      for severity gating: nothing fails on a severity, but the warning count may not grow. Verified
+      on the fixture — the run exits <code>0</code> under <code>NONE</code>, and <code>1</code> as soon
+      as the ceiling is lower than the current count:
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">bash · exit codes</span></div>
+<pre><code>$ java -jar aem-analyser-cli.jar . --fail-on NONE
+ AEM CODE ANALYSER — GATE NOT ENFORCED
+ 4 error-severity findings, 5 warnings, report-only run (--fail-on NONE).
+$ echo $?
+0
+
+$ java -jar aem-analyser-cli.jar . --fail-on NONE --max-warnings 1
+ AEM CODE ANALYSER — GATE FAILED
+ 5 warning(s) exceed --max-warnings 1.
+$ echo $?
+1</code></pre>
+    </div>
+
+    <h3>Suppression, baseline, or disabling a rule?</h3>
+    <p>
+      Each removes a finding from the gate, and they are not interchangeable. Use the narrowest one
+      that is true.
+    </p>
+
+    <div class="table-wrap">
+      <table class="table--compact">
+        <thead>
+          <tr><th scope="col">Mechanism</th><th scope="col">Scope</th><th scope="col">Use it when</th><th scope="col">Cost</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>// aem-analyser-disable-next-line AEM-…</code></td>
+            <td>One line, one rule</td>
+            <td>The finding is a true false positive at this location — a deliberate pattern the rule cannot see.</td>
+            <td>Lives next to the code, so it is reviewed and deleted with it. No comment means no silence.</td>
+          </tr>
+          <tr>
+            <td><code>--baseline</code> / <code>.aem-analyser-baseline.json</code></td>
+            <td>One accepted finding, line-free identity</td>
+            <td>The finding is real and you are paying it down; new instances must still fail.</td>
+            <td>Must be refreshed and pruned, or it becomes a permanent amnesty. Moving a finding within its file does not unfreeze it (the identity is line-free); renaming or moving the file does.</td>
+          </tr>
+          <tr>
+            <td><code>rules: AEM-…: enabled: false</code> in <code>.aem-analyser.yml</code></td>
+            <td>The whole rule, every file</td>
+            <td>The rule does not apply to this project at all — e.g. a classic-only codebase judging a Cloud Service rule.</td>
+            <td>Hides every future finding of that rule. Commit the reason beside it.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      The retired-id rule applies to all three: a directive, baseline entry or configuration naming a
+      retired id resolves to its replacement, so an old decision keeps working after a rule is
+      renamed. <code>AEM-DUP-010</code> has no per-line hook because it comes from the PMD CPD scan,
+      so a baseline entry or rule-level disable is the only option there.
+    </p>
+
+    <p class="muted">
+      Basis in code: <code>evaluateGate()</code> gates <code>errors &gt; 0</code> unless
+      <code>--fail-on NONE</code>, then <code>failOnExceeded()</code> for WARNING/INFO, then
+      <code>addThresholdFailures()</code>; the threshold list is built before the report-only check,
+      which is why it still fails under NONE.
+    </p>
+  </section>
+
+  <section id="sonar">
+    <h2>SonarQube: the generic issue import</h2>
+    <p>
+      The <code>SONAR</code> format exists so findings land in Sonar next to its own rules, without a
+      plugin. Write the report and point <code>sonar.externalIssuesReportPaths</code> at it — the
+      property takes paths relative to the project base directory, and Sonar imports external issues
+      on the next scan.
+    </p>
+
+    <div class="code code--shell">
+      <div class="code__bar"><span class="code__label">bash</span></div>
+<pre><code>java -jar aem-analyser-cli.jar . -f SONAR -o target/sonar
+sonar-scanner \
+  -Dsonar.externalIssuesReportPaths=target/sonar/sonar-aem-analyser-report.json</code></pre>
+    </div>
+
+    <p>
+      The file is the SonarQube 10.8+ <code>{rules, issues}</code> document, not a flat issue array:
+      every issue names a rule declared in <code>rules</code>, and severity and type live on the rule
+      because Sonar cannot store them per issue. A flat array still imports, but through the
+      deprecated path with a warning in the scan log. This is the fixture's first pair:
+    </p>
+
+    <div class="code">
+      <div class="code__bar"><span class="code__label">sonar-aem-analyser-report.json · one rule and one issue (jq)</span></div>
+<pre><code>$ jq '{rules: [.rules[0]], issues: [.issues[0]]}' sonar-aem-analyser-report.json
+{
+  "rules": [
+    {
+      "id": "AEM-QUAL-001",
+      "name": "PathBoundServletRegistration",
+      "description": "Sling servlet registered using paths instead of resource types (CQBP-75).",
+      "engineId": "aem-code-analyser",
+      "type": "CODE_SMELL",
+      "severity": "MAJOR"
+    }
+  ],
+  "issues": [
+    {
+      "ruleId": "AEM-QUAL-001",
+      "primaryLocation": {
+        "message": "Servlet 'com.acme.servlet.OneServlet' is registered with absolute path(s) '/bin/acme/dup'. Cloud Manager rule CQBP-75 requires registering servlets by resourceType ('sling.servlet.resourceTypes').",
+        "filePath": "bundle/src/main/java/com/acme/servlet/OneServlet.java",
+        "textRange": {
+          "startLine": 4,
+          "startColumn": 0,
+          "endLine": 4,
+          "endColumn": 1
+        }
+      },
+      "effortMinutes": 15
+    }
+  ]
+}</code></pre>
+    </div>
+
+    <p>
+      Coordinates are converted to Sonar's 0-based columns, and a same-line range always satisfies
+      <code>endColumn &gt; startColumn</code>. Type is constrained to what external issues accept:
+      <code>BUG</code>, <code>CODE_SMELL</code> or <code>VULNERABILITY</code> — a security hotspot is
+      transported as a vulnerability, because external issues cannot be hotspots.
+    </p>
+
+    <p class="muted">
+      Verified against the built jar: the block above is the output of the <code>jq</code> command
+      shown, run on <code>sonar-aem-analyser-report.json</code>, including the <code>engineId</code>
+      and the 0-based <code>startColumn</code>. What only a real Sonar scan can confirm is the import
+      itself — the server version, its quality-gate conditions and whether the project already has an
+      issue at that location.
+    </p>
+  </section>
+
+  <h2>What this page cannot run for you</h2>
+  <p>
+    These recipes were checked by running the analyser and reading the artifacts above, not by
+    executing each vendor's pipeline. The parts that depend on the CI system — GitHub's SARIF upload
+    permission, GitLab's widget rendering, Jenkins' JUnit plugin version, Azure's annotation
+    rendering, Sonar's import log — need one real run per system. The finding counts, file names,
+    fingerprints, exit codes and logging-command syntax are the analyser's, and those are quoted from
+    its output.
+  </p>
+
+  <p class="muted">
+    Next: <a href="../getting-started/#ci">the short version on the build page</a>,
+    <a href="../reference/#exit-codes">exit codes</a>, or
+    <a href="../verify/">reproduce the console report yourself</a>.
+  </p>
+</div>

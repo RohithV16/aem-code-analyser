@@ -23,6 +23,7 @@ description: Install AEM Code Analyser from Maven Central or as a CLI jar, run y
     <ul>
       <li><a href="{{ site.baseurl }}/issues/">Issues and fixes</a></li>
       <li><a href="{{ site.baseurl }}/reference/">CLI reference</a></li>
+      <li><a href="{{ site.baseurl }}/ci-recipes/">CI recipes</a></li>
       <li><a href="{{ site.baseurl }}/releases/">Release notes</a></li>
     </ul>
   </aside>
@@ -489,6 +490,8 @@ jobs:
         Every input has a default — the two lines above (checkout and <code>uses</code>) are a
         complete gate. A version tag pins the action and the plugin it invokes together; the
         <code>v1</code> tag is cut by the first release that ships <code>action.yml</code>.
+        The <a href="{{ site.baseurl }}/ci-recipes/">CI recipes</a> page carries the same gate for
+        GitLab, Jenkins and Azure Pipelines, the Sonar import, and the baseline rollout policy.
       </p>
 
       <p>
