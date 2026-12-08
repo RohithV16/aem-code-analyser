@@ -9,7 +9,6 @@ import io.github.rohithv16.aem.analyser.core.rules.RuleEvaluator;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Rule AEM-PERF-003: Oak Query Traversal Risk.
@@ -30,10 +29,12 @@ public final class AemPerf003Rule implements RuleEvaluator {
         }
 
         for (QueryTraversalFinding finding : context.queryTraversals()) {
-            String queryText = finding.queryString() == null ? "" : finding.queryString().toLowerCase(Locale.ROOT);
-            // The parser records every literal query call site; this rule only owns the unbounded
-            // traversal shape (nt:base without a WHERE clause).
-            if (!queryText.contains("nt:base") || queryText.contains("where")) {
+            String queryText = finding.queryString() == null ? "" : finding.queryString();
+            // The parser records every query call site; this rule owns the unconstrained traversal
+            // shape: a statement that selects from [nt:base] (or element(*, nt:base)) and gives Oak no
+            // path to walk instead. A WHERE clause is not such a restriction — an unindexed predicate
+            // still forces a full traversal — so the test is for a path scope, not for a keyword.
+            if (!selectsFromNtBase(queryText) || hasPathScope(queryText)) {
                 continue;
             }
             TextRegion region = new TextRegion(finding.line(), finding.column(), finding.line(), finding.column() + 30);
@@ -41,17 +42,44 @@ public final class AemPerf003Rule implements RuleEvaluator {
                     RuleId.AEM_PERF_003.id(),
                     RuleId.AEM_PERF_003.defaultLevel(),
                     "OAK_QUERY_TRAVERSAL",
-                    "Query '" + finding.queryString() + "' queries [nt:base] without index constraint or WHERE clause, risking Oak traversal errors.",
+                    "Query '" + finding.queryString() + "' queries [nt:base] without a path restriction, risking Oak traversal errors.",
                     relativePath(context, finding.filePath()),
                     region,
                     null,
-                    "Constrain the query with a specific nodetype (e.g. cq:Page, dam:Asset) and add a path scope or indexed property filter.",
+                    "Constrain the query with a specific nodetype (e.g. cq:Page, dam:Asset) and add a path scope (ISDESCENDANTNODE, ISCHILDNODE or a /jcr:root anchor).",
                     List.of()
             ));
         }
 
         return violations;
     }
+
+    /** {@code FROM [nt:base]} in JCR-SQL2, or {@code element(*, nt:base)} / {@code element(*, *)} in XPath. */
+    private static boolean selectsFromNtBase(String queryText) {
+        return SQL2_NT_BASE.matcher(queryText).find()
+                || XPATH_NT_BASE.matcher(queryText).find()
+                || XPATH_ANY_NODETYPE.matcher(queryText).find();
+    }
+
+    /**
+     * A restriction Oak can use as a starting point: a descendant/child constraint in JCR-SQL2 or a
+     * {@code /jcr:root} path anchor in XPath.
+     */
+    private static boolean hasPathScope(String queryText) {
+        return PATH_SCOPE.matcher(queryText).find();
+    }
+
+    private static final java.util.regex.Pattern SQL2_NT_BASE =
+            java.util.regex.Pattern.compile("(?i)\\bfrom\\s+\\[?nt:base\\b");
+
+    private static final java.util.regex.Pattern XPATH_NT_BASE =
+            java.util.regex.Pattern.compile("(?i)\\belement\\(\\s*\\*\\s*,\\s*\\[?'?nt:base'?\\]?\\s*\\)");
+
+    private static final java.util.regex.Pattern XPATH_ANY_NODETYPE =
+            java.util.regex.Pattern.compile("(?i)\\belement\\(\\s*\\*\\s*,\\s*\\*\\s*\\)");
+
+    private static final java.util.regex.Pattern PATH_SCOPE =
+            java.util.regex.Pattern.compile("(?i)(\\bisdescendantnode\\s*\\(|\\bischildnode\\s*\\(|/jcr:root\\b)");
 
     private String relativePath(RuleContext context, java.nio.file.Path path) {
         return context.relativePath(path);
