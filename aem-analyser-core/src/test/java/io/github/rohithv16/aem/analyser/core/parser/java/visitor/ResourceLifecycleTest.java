@@ -184,4 +184,110 @@ class ResourceLifecycleTest {
                 .noneMatch(finding -> finding.kind() == ResourceLeakFinding.LeakKind.JCR_SESSION),
                 () -> "A finally logout releases the session: " + findings);
     }
+
+    // ── #114: a same-file cleanup helper is a close ──────────────────────────────────────────────
+
+    @Test
+    void closeInFinallyThroughANullSafeHelperIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = null;
+                        try {
+                            resolver = factory.getServiceResourceResolver(null);
+                            resolver.getResource("/content/acme");
+                        } finally {
+                            closeQuietly(resolver);
+                        }
+                    }
+                    private static void closeQuietly(ResourceResolver resolver) {
+                        if (resolver != null) {
+                            resolver.close();
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void helperThatDoesNotCloseItsArgumentIsStillALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = null;
+                        try {
+                            resolver = factory.getServiceResourceResolver(null);
+                            resolver.getResource("/content/acme");
+                        } finally {
+                            logIt(resolver);
+                        }
+                    }
+                    private static void logIt(ResourceResolver resolver) {
+                        System.out.println(resolver.isLive());
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void helperDeclaredInAnotherCompilationUnitIsNotProofAndStaysALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = null;
+                        try {
+                            resolver = factory.getServiceResourceResolver(null);
+                            resolver.getResource("/content/acme");
+                        } finally {
+                            Cleanup.closeQuietly(resolver);
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void commonsIoCloseQuietlyIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = null;
+                        try {
+                            resolver = factory.getServiceResourceResolver(null);
+                            resolver.getResource("/content/acme");
+                        } finally {
+                            org.apache.commons.io.IOUtils.closeQuietly(resolver);
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void helperThatClosesADifferentArgumentDoesNotReleaseThisOne() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        ResourceResolver other = factory.getServiceResourceResolver(null);
+                        try {
+                            resolver.getResource("/content/acme");
+                        } finally {
+                            closeQuietly(other);
+                        }
+                        other.close();
+                    }
+                    private static void closeQuietly(ResourceResolver target) {
+                        if (target != null) {
+                            target.close();
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
 }

@@ -794,10 +794,57 @@ public final class ResourceLeakVisitor {
         return false;
     }
 
-    /** True when this call releases the named variable: {@code var.close()} / {@code var.logout()}. */
-    private static boolean releases(MethodCallExpr call, String varName, Set<String> closeMethods) {
-        return closeMethods.contains(call.getNameAsString()) && call.getArguments().isEmpty()
-                && call.getScope().map(scope -> scope.toString().equals(varName)).orElse(false);
+    /** True when this call releases the named variable: {@code var.close()}, or a helper closing it. */
+    private boolean releases(MethodCallExpr call, String varName, Set<String> closeMethods) {
+        if (closeMethods.contains(call.getNameAsString()) && call.getArguments().isEmpty()
+                && call.getScope().map(scope -> scope.toString().equals(varName)).orElse(false)) {
+            return true;
+        }
+        return closesViaHelper(call, varName, closeMethods);
+    }
+
+    /**
+     * True when the call hands the variable to a method that closes it. Narrow on purpose: the helper
+     * must be declared in this compilation unit and close the parameter it receives at that position,
+     * or be commons-io's {@code IOUtils.closeQuietly(resource)}. A helper in another module is not
+     * proof of anything, and guessing would hide a real leak.
+     */
+    private boolean closesViaHelper(MethodCallExpr call, String varName, Set<String> closeMethods) {
+        List<Expression> arguments = call.getArguments();
+        int position = -1;
+        for (int i = 0; i < arguments.size(); i++) {
+            if (arguments.get(i) instanceof com.github.javaparser.ast.expr.NameExpr name
+                    && name.getNameAsString().equals(varName)) {
+                position = i;
+                break;
+            }
+        }
+        if (position < 0) {
+            return false;
+        }
+        String name = call.getNameAsString();
+        if (name.equals("closeQuietly") && call.getScope()
+                .map(scope -> scope.toString().endsWith("IOUtils")).orElse(false)) {
+            return true; // commons-io: closes and swallows the exception
+        }
+        MethodDeclaration helper = findHelperDeclaration(call, name, arguments.size());
+        if (helper == null || helper.getParameters().size() <= position) {
+            return false;
+        }
+        String parameter = helper.getParameters().get(position).getNameAsString();
+        return helper.findAll(MethodCallExpr.class).stream()
+                .anyMatch(inner -> closeMethods.contains(inner.getNameAsString())
+                        && inner.getArguments().isEmpty()
+                        && inner.getScope().map(scope -> scope.toString().equals(parameter)).orElse(false));
+    }
+
+    private static MethodDeclaration findHelperDeclaration(MethodCallExpr call, String name, int arity) {
+        return call.findCompilationUnit()
+                .flatMap(cu -> cu.findAll(MethodDeclaration.class).stream()
+                        .filter(method -> method.getNameAsString().equals(name)
+                                && method.getParameters().size() == arity)
+                        .reduce((first, second) -> first))
+                .orElse(null);
     }
 
     /**
