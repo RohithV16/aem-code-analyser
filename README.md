@@ -140,7 +140,7 @@ and offers a persistent dark mode, print stylesheet and keyboard-accessible tabs
 | `-t, --threads <n>` | cores - 1 | Worker threads for parallel parsing. |
 | `--profile <list>` | — | Maven profiles to activate during discovery. |
 | `--max-file-size <bytes>` | `10485760` | Skip files larger than this size. |
-| `--timeout <seconds>` | `0` | Overall analysis budget (0 = none). |
+| `--timeout <seconds>` | `0` | Wall-clock analysis budget (0 = none). Expiry stops the run as incomplete (exit 2, no gate verdict). |
 | `--ignore-config <globs>` | — | Reactor-relative config globs to exclude. |
 | `--ignored-services <classes>` | — | Service implementation classes never flagged unused. |
 | `--dependency-jars <paths>` | — | JARs/directories for external PID suppression. |

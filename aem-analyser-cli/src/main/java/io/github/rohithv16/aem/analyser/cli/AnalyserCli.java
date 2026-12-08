@@ -99,7 +99,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     private Long maxFileSizeBytes;
 
     @Option(names = {"--timeout"},
-            description = "Overall analysis timeout in seconds (0 or omitted = no timeout).")
+            description = "Wall-clock budget for the whole analysis in seconds (0 or omitted = no timeout). "
+                    + "Checked between phases and rule evaluators; a run that exceeds it stops as incomplete "
+                    + "(exit 2, no gate verdict) instead of reporting a partial scan as a result.")
     private Long timeoutSeconds;
 
     @Option(names = {"--profile"}, split = ",",

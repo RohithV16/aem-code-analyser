@@ -79,7 +79,7 @@ description: Every flag, output format, exit code, configuration key and suppres
             <tr><td class="mono nowrap">-t, --threads &lt;n&gt;</td><td class="mono">max(2, cores − 1)</td><td>Worker threads.</td></tr>
             <tr><td class="mono nowrap">--profile &lt;list&gt;</td><td class="mono">—</td><td>Maven profiles to activate during discovery.</td></tr>
             <tr><td class="mono nowrap">--max-file-size &lt;bytes&gt;</td><td class="mono">10485760</td><td>Skip larger files. They are reported as diagnostics.</td></tr>
-            <tr><td class="mono nowrap">--timeout &lt;seconds&gt;</td><td class="mono">0</td><td>Overall time budget. 0 means none.</td></tr>
+            <tr><td class="mono nowrap">--timeout &lt;seconds&gt;</td><td class="mono">0</td><td>Wall-clock budget for the whole analysis, checked between phases and before each rule evaluator. Expiry stops the run as <em>incomplete</em>: exit 2 with a diagnostic naming the phase, never a gate verdict. A phase already running is allowed to finish; 0 means none.</td></tr>
             <tr><td class="mono nowrap">--explain &lt;RULE&gt;</td><td class="mono">—</td><td>Print one rule's <em>effective</em> metadata (severity, provenance, disablement), then exit.</td></tr>
             <tr><td class="mono nowrap">--diagnose &lt;RULE:PATH:LINE&gt;</td><td class="mono">—</td><td>Write one redacted, offline repro bundle for a finding and exit. Nothing is transmitted.</td></tr>
             <tr><td class="mono nowrap">--import-report &lt;sarif&gt;</td><td class="mono">—</td><td>Read another analyser's SARIF for migration coverage; nothing is suppressed without <code>--import-map</code>.</td></tr>
@@ -229,7 +229,8 @@ description: Every flag, output format, exit code, configuration key and suppres
             <tr>
               <td class="mono">2</td>
               <td>Usage error or the analysis could not run — an unknown flag or format, a malformed
-                <code>--severity</code>, an unreadable configuration file. Not a verdict on the code.</td>
+                <code>--severity</code>, an unreadable configuration file, or a run that exceeded
+                <code>--timeout</code>. Not a verdict on the code.</td>
             </tr>
             <tr>
               <td class="mono">3</td>
