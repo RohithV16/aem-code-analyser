@@ -13,16 +13,25 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Rule AEM-DUP-001 — Duplicate / Conflicting Servlet Endpoints.
  *
- * <p>Detects when two or more OSGi servlets register to the exact same URL path or
- * resourceType/selector/extension/method mapping with identical service ranking.
- * In Apache Sling, this creates silent runtime hijacking where only one servlet handles requests
- * depending on bundle startup ordering.
+ * <p>Detects when two or more OSGi servlets claim the same endpoint with identical service ranking:
+ * the same {@code sling.servlet.paths} entry, or a resourceType registration whose
+ * resourceType/selector/extension/method tuples overlap. In Apache Sling, either shape creates
+ * silent runtime hijacking where only one servlet handles requests depending on bundle startup
+ * ordering.
+ *
+ * <p>Sling treats {@code sling.servlet.selectors}, {@code extensions} and {@code methods} as sets
+ * of alternatives: a servlet registered for selectors {@code {a,b}} serves
+ * {@code resourceType.b.html} exactly like one registered for {@code {b}}, so the collision test is
+ * set intersection per dimension, never equality of the joined lists. An omitted list is the
+ * Sling default entry (no selector, no extension) and only collides with the same omission.
  */
 public final class AemDup001Rule implements RuleEvaluator {
 
@@ -35,61 +44,30 @@ public final class AemDup001Rule implements RuleEvaluator {
     public List<Violation> evaluate(RuleContext context) {
         List<Violation> violations = new ArrayList<>();
         Map<String, List<ServletRegistration>> pathMap = new HashMap<>();
-        Map<String, List<ServletRegistration>> resourceTypeMap = new HashMap<>();
+        List<ServletRegistration> resourceTypeServlets = new ArrayList<>();
 
         for (OSGiComponentNode component : context.components()) {
-            if (isServlet(component)) {
-                registerServlet(component, pathMap, resourceTypeMap);
+            if (!isServlet(component)) {
+                continue;
+            }
+            ServletRegistration registration = parseServletRegistration(component);
+            for (String path : registration.paths) {
+                pathMap.computeIfAbsent(path, key -> new ArrayList<>()).add(registration);
+            }
+            if (!registration.resourceTypes.isEmpty()) {
+                resourceTypeServlets.add(registration);
             }
         }
 
-        collectConflicts(context, pathMap, "DUPLICATE_SERVLET_PATH",
-                "Differentiate servlet paths or assign explicit service.ranking to define precedence.",
-                (key, first, other) -> String.format(
-                        "Servlet '%s' conflicts with '%s': both claim sling.servlet.paths = '%s'"
-                                + " with identical service.ranking (%d).",
-                        other.component.getComponentClassFqn(),
-                        first.component.getComponentClassFqn(), key, other.ranking),
-                violations);
-        collectConflicts(context, resourceTypeMap, "DUPLICATE_RESOURCE_TYPE_SERVLET",
-                "Differentiate selectors/methods or define explicit service.ranking.",
-                (key, first, other) -> String.format(
-                        "Servlet '%s' conflicts with '%s': both claim identical resourceType mapping"
-                                + " with identical service.ranking (%d).",
-                        other.component.getComponentClassFqn(),
-                        first.component.getComponentClassFqn(), other.ranking),
-                violations);
+        collectPathConflicts(context, pathMap, violations);
+        collectResourceTypeConflicts(context, resourceTypeServlets, violations);
         return violations;
     }
 
-    /** Indexes one servlet by every registered path and by its resourceType/selector key. */
-    private void registerServlet(OSGiComponentNode component,
-                                 Map<String, List<ServletRegistration>> pathMap,
-                                 Map<String, List<ServletRegistration>> resourceTypeMap) {
-        ServletRegistration reg = parseServletRegistration(component);
-        for (String path : reg.paths) {
-            pathMap.computeIfAbsent(path, k -> new ArrayList<>()).add(reg);
-        }
-        if (reg.resourceTypes.isEmpty()) {
-            return;
-        }
-        for (String resourceType : reg.resourceTypes) {
-            String key = resourceType + "|" + String.join(",", reg.selectors) + "|"
-                    + String.join(",", reg.extensions) + "|" + String.join(",", reg.methods);
-            resourceTypeMap.computeIfAbsent(key, k -> new ArrayList<>()).add(reg);
-        }
-    }
-
-    /**
-     * Reports every servlet that contends for the same registration key at an identical
-     * {@code service.ranking}.
-     */
-    private void collectConflicts(RuleContext context,
-                                  Map<String, List<ServletRegistration>> registrations,
-                                  String subtype,
-                                  String remediation,
-                                  ConflictMessage messageFormat,
-                                  List<Violation> violations) {
+    /** Reports every servlet that contends for the same registered path at an identical ranking. */
+    private void collectPathConflicts(RuleContext context,
+                                      Map<String, List<ServletRegistration>> registrations,
+                                      List<Violation> violations) {
         for (Map.Entry<String, List<ServletRegistration>> entry : registrations.entrySet()) {
             List<ServletRegistration> list = entry.getValue();
             if (list.size() <= 1 || !hasRankingConflict(list)) {
@@ -98,30 +76,86 @@ public final class AemDup001Rule implements RuleEvaluator {
             ServletRegistration first = list.get(0);
             for (int i = 1; i < list.size(); i++) {
                 ServletRegistration other = list.get(i);
-                List<RelatedLocation> related = List.of(new RelatedLocation(
-                        "Conflicting servlet: " + first.component.getComponentClassFqn(),
-                        relativePath(context, first.component.getFilePath()),
-                        new TextRegion(first.component.getSourceLocation().line(), 1,
-                                first.component.getSourceLocation().line(), 1)));
                 violations.add(new Violation(
                         RuleId.AEM_DUP_001.id(),
                         RuleId.AEM_DUP_001.defaultLevel(),
-                        subtype,
-                        messageFormat.format(entry.getKey(), first, other),
+                        "DUPLICATE_SERVLET_PATH",
+                        String.format(
+                                "Servlet '%s' conflicts with '%s': both claim sling.servlet.paths = '%s'"
+                                        + " with identical service.ranking (%d).",
+                                other.component.getComponentClassFqn(),
+                                first.component.getComponentClassFqn(), entry.getKey(), other.ranking),
                         relativePath(context, other.component.getFilePath()),
                         new TextRegion(other.component.getSourceLocation().line(), 1,
                                 other.component.getSourceLocation().line(), 1),
                         entry.getKey(),
-                        remediation,
-                        related));
+                        "Differentiate servlet paths or assign explicit service.ranking to define precedence.",
+                        List.of(relatedLocation(context, first))));
             }
         }
     }
 
-    /** Builds the violation message for one conflicting servlet pair. */
-    @FunctionalInterface
-    private interface ConflictMessage {
-        String format(String key, ServletRegistration first, ServletRegistration other);
+    /**
+     * Reports each servlet whose resourceType registration tuple overlaps an earlier servlet's at the
+     * same {@code service.ranking}, naming the closest conflicting peer.
+     *
+     * <p>Intersection, not equality: two servlets can share several resourceTypes and {@code {a,b}}
+     * vs {@code {b}} share only one selector, so no single joined key can carry the answer. A ranking
+     * difference is skipped because the higher ranking resolves the shadowing and Sling then has no
+     * ambiguity to report.
+     *
+     * <p>One finding per servlet, not per pair: the report deduplicates on (rule, file, line), so a
+     * servlet that collides with three peers cannot produce three rows anchored on itself anyway.
+     * Picking its closest peer (an identical tuple first, then the widest overlap) keeps the useful
+     * pair visible instead of letting the earliest peer win by discovery order.
+     */
+    private void collectResourceTypeConflicts(RuleContext context,
+                                              List<ServletRegistration> servlets,
+                                              List<Violation> violations) {
+        for (int j = 1; j < servlets.size(); j++) {
+            ServletRegistration other = servlets.get(j);
+            ServletRegistration first = null;
+            SharedEndpoint best = null;
+            for (int i = 0; i < j; i++) {
+                ServletRegistration candidate = servlets.get(i);
+                if (candidate.component == other.component || candidate.ranking != other.ranking) {
+                    continue;
+                }
+                SharedEndpoint shared = SharedEndpoint.of(candidate, other);
+                if (shared != null && (best == null || shared.overlapScore() > best.overlapScore())) {
+                    first = candidate;
+                    best = shared;
+                }
+            }
+            if (first == null) {
+                continue;
+            }
+            violations.add(new Violation(
+                    RuleId.AEM_DUP_001.id(),
+                    RuleId.AEM_DUP_001.defaultLevel(),
+                    "DUPLICATE_RESOURCE_TYPE_SERVLET",
+                    String.format(
+                            "Servlet '%s' conflicts with '%s': both claim %s with %s"
+                                    + " at identical service.ranking (%d).",
+                            other.component.getComponentClassFqn(),
+                            first.component.getComponentClassFqn(),
+                            best.describeResourceTypes(), best.describeDimensions(),
+                            other.ranking),
+                    relativePath(context, other.component.getFilePath()),
+                    new TextRegion(other.component.getSourceLocation().line(), 1,
+                            other.component.getSourceLocation().line(), 1),
+                    best.key(),
+                    "Differentiate selectors/extensions/methods or define explicit service.ranking.",
+                    List.of(relatedLocation(context, first))));
+        }
+    }
+
+    private RelatedLocation relatedLocation(RuleContext context, ServletRegistration registration) {
+        return new RelatedLocation(
+                "Conflicting servlet: " + registration.component.getComponentClassFqn(),
+                relativePath(context, registration.component.getFilePath()),
+                new TextRegion(registration.component.getSourceLocation().line(), 1,
+                        registration.component.getSourceLocation().line(), 1));
     }
 
     private boolean isServlet(OSGiComponentNode component) {
@@ -137,7 +171,7 @@ public final class AemDup001Rule implements RuleEvaluator {
         // Group by ranking and report a conflict when ANY ranking is shared. Comparing only against
         // list.get(0) missed the common "ranked override + two accidental duplicates" shape and made
         // the result depend on discovery order.
-        java.util.Map<Integer, Integer> counts = new java.util.HashMap<>();
+        Map<Integer, Integer> counts = new HashMap<>();
         for (ServletRegistration registration : list) {
             counts.merge(registration.ranking, 1, Integer::sum);
         }
@@ -174,17 +208,32 @@ public final class AemDup001Rule implements RuleEvaluator {
             }
         }
 
-        selectors.sort(Comparator.naturalOrder());
-        extensions.sort(Comparator.naturalOrder());
-        methods.sort(Comparator.naturalOrder());
-
-        return new ServletRegistration(component, paths, resourceTypes, selectors, extensions, methods, ranking);
+        // Only an explicit list entry is an alternative; a path-only servlet declares no resourceType.
+        return new ServletRegistration(component, paths, new LinkedHashSet<>(resourceTypes),
+                alternatives(selectors), alternatives(extensions), alternatives(methods), ranking);
     }
 
+    /** An absent list is Sling's default entry, represented by the empty string. */
+    private Set<String> alternatives(List<String> values) {
+        LinkedHashSet<String> set = new LinkedHashSet<>(values);
+        if (set.isEmpty()) {
+            set.add("");
+        }
+        return set;
+    }
+
+    /**
+     * Splits one property value into its alternatives.
+     *
+     * <p>{@code @Component(property = "sling.servlet.selectors={a,b}")} and the SCR descriptor form
+     * {@code selectors=[a,b]} both carry a bracketed list, so the delimiters belong to the value
+     * syntax and not to the entry: leaving {@code {} a} in the set would hide the very overlap this
+     * rule looks for.
+     */
     private List<String> extractValues(String raw) {
         return Arrays.stream(raw.split("[,;]"))
-                .map(String::trim)
-                .map(s -> s.replaceAll("(^\")|(\"$)", ""))
+                .map(String::strip)
+                .map(s -> s.replaceAll("^[\"'\\[{(]+", "").replaceAll("[\"'\\])}]+$", ""))
                 .filter(s -> !s.isEmpty())
                 .toList();
     }
@@ -196,10 +245,80 @@ public final class AemDup001Rule implements RuleEvaluator {
     private record ServletRegistration(
             OSGiComponentNode component,
             List<String> paths,
-            List<String> resourceTypes,
-            List<String> selectors,
-            List<String> extensions,
-            List<String> methods,
+            Set<String> resourceTypes,
+            Set<String> selectors,
+            Set<String> extensions,
+            Set<String> methods,
             int ranking
     ) {}
+
+    /**
+     * The part of one servlet pair's registration tuples that overlaps on every dimension.
+     *
+     * <p>{@code null} from {@link #of} means the two servlets cannot serve the same request: at least
+     * one dimension (resourceType, selector, extension, method) has an empty intersection.
+     */
+    private record SharedEndpoint(Set<String> resourceTypes,
+                                  Set<String> selectors,
+                                  Set<String> extensions,
+                                  Set<String> methods,
+                                  boolean identicalTuples) {
+
+        static SharedEndpoint of(ServletRegistration first, ServletRegistration other) {
+            Set<String> resourceTypes = intersect(first.resourceTypes, other.resourceTypes);
+            Set<String> selectors = intersect(first.selectors, other.selectors);
+            Set<String> extensions = intersect(first.extensions, other.extensions);
+            Set<String> methods = intersect(first.methods, other.methods);
+            if (resourceTypes.isEmpty() || selectors.isEmpty() || extensions.isEmpty() || methods.isEmpty()) {
+                return null;
+            }
+            boolean identical = first.resourceTypes.equals(other.resourceTypes)
+                    && first.selectors.equals(other.selectors)
+                    && first.extensions.equals(other.extensions)
+                    && first.methods.equals(other.methods);
+            return new SharedEndpoint(resourceTypes, selectors, extensions, methods, identical);
+        }
+
+        /** Ranks conflicting peers: full set overlap first so the exact duplicate is named. */
+        int overlapScore() {
+            int shared = resourceTypes.size() + selectors.size() + extensions.size() + methods.size();
+            return identicalTuples ? shared + 100 : shared;
+        }
+
+        private static Set<String> intersect(Set<String> first, Set<String> other) {
+            Set<String> shared = new LinkedHashSet<>(first);
+            shared.retainAll(other);
+            return shared;
+        }
+
+        String describeResourceTypes() {
+            List<String> sorted = sorted(resourceTypes);
+            return sorted.size() == 1
+                    ? "resourceType '" + sorted.get(0) + "'"
+                    : "resourceTypes '" + String.join("', '", sorted) + "'";
+        }
+
+        String describeDimensions() {
+            return "shared " + describe("selector", selectors) + ", "
+                    + describe("extension", extensions) + ", " + describe("method", methods);
+        }
+
+        private static String describe(String dimension, Set<String> values) {
+            List<String> sorted = sorted(values);
+            if (sorted.size() == 1 && sorted.get(0).isEmpty()) {
+                return "the default " + dimension;
+            }
+            return dimension + "(s) '" + String.join("', '", sorted) + "'";
+        }
+
+        /** Stable key for the report: the overlapping tuples, not the whole registration. */
+        String key() {
+            return String.join(",", sorted(resourceTypes)) + "|" + String.join(",", sorted(selectors))
+                    + "|" + String.join(",", sorted(extensions)) + "|" + String.join(",", sorted(methods));
+        }
+
+        private static List<String> sorted(Set<String> values) {
+            return values.stream().sorted(Comparator.naturalOrder()).toList();
+        }
+    }
 }

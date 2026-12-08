@@ -136,8 +136,10 @@ class AddedRulesTest {
         Files.writeString(orphan, "<jcr:root categories=\"[orphan.category]\"/>");
         Files.writeString(used, "<jcr:root categories=\"[used.category]\"/>");
         Files.createDirectories(root.resolve("ui.apps/components/a"));
+        // A real clientlib load: the categories argument of a data-sly-call. A bare name in
+        // data-sly-use is a use-API target (usually /libs/granite/utils/clientlib.js), not a load.
         Files.writeString(root.resolve("ui.apps/components/a/a.html"),
-                "<sly data-sly-use.clientlib=\"used.category\"/>");
+                "<sly data-sly-call=\"${clientLib.css @ categories='used.category'}\"/>");
 
         List<Violation> violations = new AemDead005Rule().evaluate(
                 context(Map.of(), Map.of(), Map.of()));
