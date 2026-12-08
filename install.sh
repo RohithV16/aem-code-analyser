@@ -186,27 +186,54 @@ VERSION="${VERSION#v}"
 printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$' \
   || die "not a release version: ${VERSION}"
 
-# 1.0.11+ publishes a versioned CLI asset; earlier releases only carry the stable
-# name, so prefer the versioned one and fall back for those.
-ASSET=""
-for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
-  if awk -v name="$candidate" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$SUMS"; then
-    ASSET="$candidate"
-    break
-  fi
-done
-[ -n "$ASSET" ] || die "SHA256SUMS.txt names no CLI jar for ${VERSION}"
+# 1.0.11+ publishes a versioned CLI asset; earlier releases only carry the stable name, so prefer
+# the versioned one and fall back for those. From a local directory the candidate must also exist
+# there: the verify page and the release notes hand out the stable name, so a directory holding only
+# `aem-analyser-cli.jar` is a valid `--from` even when the manifest also lists the versioned twin.
+sums_lists() {
+  awk -v name="$1" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$SUMS"
+}
 
+ASSET=""
+JAR=""
 if [ -n "$FROM" ]; then
-  if [ -f "$FROM" ] && [ "$(basename "$FROM")" != "$ASSET" ]; then
-    # The caller pointed at one jar, but the sums use a different name (usually the
-    # versioned asset). Use the file they gave as long as the digest matches.
-    JAR="$FROM"
-  else
-    [ -f "${ASSET_DIR}/${ASSET}" ] || die "${ASSET_DIR}/${ASSET} is missing"
-    JAR="${ASSET_DIR}/${ASSET}"
+  if [ -f "$FROM" ]; then
+    FROM_NAME="$(basename "$FROM")"
+    if sums_lists "$FROM_NAME"; then
+      ASSET="$FROM_NAME"
+      JAR="$FROM"
+    fi
   fi
+  if [ -z "$ASSET" ]; then
+    for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
+      if [ -f "${ASSET_DIR}/${candidate}" ] && sums_lists "$candidate"; then
+        ASSET="$candidate"
+        JAR="${ASSET_DIR}/${candidate}"
+        break
+      fi
+    done
+  fi
+  if [ -z "$ASSET" ] && [ -f "$FROM" ]; then
+    # A jar handed over under a name the manifest does not use: keep the caller's file and verify it
+    # against the manifest's digest for the release's CLI asset.
+    for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
+      if sums_lists "$candidate"; then
+        ASSET="$candidate"
+        JAR="$FROM"
+        break
+      fi
+    done
+  fi
+  [ -n "$ASSET" ] || die "no CLI jar named in ${SUMS} is present in ${ASSET_DIR}" \
+    " (looked for aem-analyser-cli-${VERSION}.jar and aem-analyser-cli.jar)"
 else
+  for candidate in "aem-analyser-cli-${VERSION}.jar" "aem-analyser-cli.jar"; do
+    if sums_lists "$candidate"; then
+      ASSET="$candidate"
+      break
+    fi
+  done
+  [ -n "$ASSET" ] || die "SHA256SUMS.txt names no CLI jar for ${VERSION}"
   JAR="${TMP}/${ASSET}"
   note "Downloading ${REPO} ${VERSION} …"
   fetch "${RELEASES}/download/v${VERSION}/${ASSET}" "$JAR"
