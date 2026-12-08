@@ -115,6 +115,12 @@ jobs:
       - name: Validation reactor produces exactly the expected findings
         run: scripts/run-reactor-validation.sh
 
+      - name: CLI, Maven and Gradle agree on one committed config
+        # Reuses the Gradle distribution the previous step resolved into .gradle-dist.
+        run: scripts/run-entry-point-agreement.sh
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+
       - name: Published demo is stamped with the released version
         run: scripts/build-demo-report.sh --check
 
@@ -382,7 +388,7 @@ jobs:
 
             Verify integrity:
             ```bash
-            sha256sum -c SHA256SUMS.txt
+            grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | sha256sum -c -
             ```
 
             Or let the installer verify it and put an `aem-analyser` command on your PATH:

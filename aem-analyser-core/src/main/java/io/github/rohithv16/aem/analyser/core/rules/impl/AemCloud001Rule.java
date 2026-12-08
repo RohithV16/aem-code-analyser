@@ -62,15 +62,16 @@ public final class AemCloud001Rule implements RuleEvaluator {
                         ? new TextRegion(loc.line(), loc.column(), loc.line(), loc.column() + key.length())
                         : TextRegion.forWholeFile();
 
-                // config.local is a local-SDK-only runmode and is not deployed by Cloud Manager.
-                var severity = isLocalOnlyConfig(config)
-                        ? io.github.rohithv16.aem.analyser.core.model.report.Severity.WARNING
-                        : RuleId.AEM_CLOUD_001.defaultLevel();
+                // config.local is a local-SDK-only runmode and is not deployed by Cloud Manager:
+                // that narrowing is declared in RuleId so the catalogue publishes the same split.
+                var subtype = isLocalOnlyConfig(config)
+                        ? "HARDCODED_CLOUD_SECRET_LOCAL_ONLY"
+                        : "HARDCODED_CLOUD_SECRET";
 
                 violations.add(new Violation(
                         RuleId.AEM_CLOUD_001.id(),
-                        severity,
-                        "HARDCODED_CLOUD_SECRET",
+                        RuleId.AEM_CLOUD_001.severityFor(subtype),
+                        subtype,
                         "OSGi configuration property '" + prop.getKey() + "' in '" + config.getPid()
                                 + "' contains a plaintext hardcoded secret.",
                         relativePath(context, config.getFilePath()),

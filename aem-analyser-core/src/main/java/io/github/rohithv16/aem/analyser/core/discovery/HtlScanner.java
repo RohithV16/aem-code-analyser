@@ -128,7 +128,7 @@ public final class HtlScanner {
                 if (Files.size(htmlFile) > maxFileSizeBytes) {
                     if (diagnostics != null) {
                         diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
-                                htmlFile, "exceeds " + (maxFileSizeBytes / (1024 * 1024)) + " MiB");
+                                htmlFile, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(maxFileSizeBytes));
                     }
                     continue;
                 }
@@ -199,7 +199,7 @@ public final class HtlScanner {
             if (Files.size(htmlFile) > maxFileSizeBytes) {
                 if (diagnostics != null) {
                     diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
-                            htmlFile, "exceeds " + (maxFileSizeBytes / (1024 * 1024)) + " MiB");
+                            htmlFile, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(maxFileSizeBytes));
                 }
                 return;
             }

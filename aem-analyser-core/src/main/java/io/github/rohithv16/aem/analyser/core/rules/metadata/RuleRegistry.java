@@ -56,6 +56,22 @@ public final class RuleRegistry {
         return java.util.Optional.ofNullable(descriptor);
     }
 
+    /**
+     * A rule the analyser can describe: a first-party AEM rule, or an embedded SonarJava id such as
+     * {@code java:S106}. Empty only for an id nothing produces, so a caller can tell "unknown" from
+     * "known, but only by the SonarJava metadata" without re-implementing the prefix test.
+     */
+    public static java.util.Optional<RuleDescriptor> lookup(String id) {
+        java.util.Optional<RuleDescriptor> known = find(id);
+        if (known.isPresent()) {
+            return known;
+        }
+        if (id != null && id.regionMatches(true, 0, "java:S", 0, 6)) {
+            return java.util.Optional.of(get(id));
+        }
+        return java.util.Optional.empty();
+    }
+
     public static List<RuleDescriptor> all() {
         return List.copyOf(BY_ID.values());
     }
@@ -80,7 +96,7 @@ public final class RuleRegistry {
                  AEM_WF_001 -> RuleType.BUG;
             case AEM_DEAD_006 -> RuleType.BUG;
             case AEM_QUAL_007 -> RuleType.BUG;
-            case AEM_QUAL_005, AEM_CLOUD_001, AEM_SEC_001 -> RuleType.VULNERABILITY;
+            case AEM_QUAL_005, AEM_CLOUD_001, AEM_SEC_001, AEM_SEC_002 -> RuleType.VULNERABILITY;
             case AEM_QUAL_003 -> RuleType.SECURITY_HOTSPOT;
             default -> RuleType.CODE_SMELL;
         };
@@ -155,6 +171,7 @@ public final class RuleRegistry {
                 rule.id(),
                 rule.ruleName(),
                 rule.defaultLevel(),
+                rule.subtypeSeverities(),
                 rule.shortDescription(),
                 rule.shortDescription(),
                 HELP_BASE + rule.id().toLowerCase(java.util.Locale.ROOT),
@@ -241,12 +258,16 @@ public final class RuleRegistry {
     }
 
     private static RuleDescriptor unknown(String id) {
-        boolean sonar = id != null && id.startsWith("java:S");
+        boolean sonar = id != null && id.regionMatches(true, 0, "java:S", 0, 6);
+        // SonarJava ids are published lower-case; a caller that upper-cased 'java:S106' must still
+        // get a descriptor whose id matches the finding it wants to explain.
+        String canonical = sonar ? "java:" + id.substring(5) : id;
         return new RuleDescriptor(
-                id == null ? "UNKNOWN" : id,
-                id == null ? "Unknown" : id,
+                canonical == null ? "UNKNOWN" : canonical,
+                canonical == null ? "Unknown" : canonical,
                 Severity.WARNING,
-                sonar ? "SonarJava rule " + id : "Unknown rule " + id,
+                Map.of(),
+                sonar ? "SonarJava rule " + canonical : "Unknown rule " + canonical,
                 sonar ? "Embedded SonarJava analysis finding." : "No registered metadata for this rule id.",
                 sonar ? "https://rules.sonarsource.com/java/" :
                         "https://github.com/rohithv16/aem-code-analyser#readme",

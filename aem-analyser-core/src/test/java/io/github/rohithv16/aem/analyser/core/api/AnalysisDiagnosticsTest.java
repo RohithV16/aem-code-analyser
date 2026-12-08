@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AnalysisDiagnosticsTest {
@@ -103,5 +104,18 @@ class AnalysisDiagnosticsTest {
 
         assertTrue(report.diagnostics().stream().anyMatch(d -> d.kind() == DiagnosticKind.FILE_TOO_LARGE),
                 () -> "Expected a FILE_TOO_LARGE diagnostic: " + report.diagnostics());
+        // The diagnostic repeats the limit the user set, in the unit the flag is declared in: a
+        // 10-byte limit must never be rounded to "0 MiB" (#137).
+        assertTrue(report.diagnostics().stream()
+                        .filter(d -> d.kind() == DiagnosticKind.FILE_TOO_LARGE)
+                        .allMatch(d -> d.reason().contains("exceeds 10 bytes")),
+                () -> "Expected the exact byte limit in the message: " + report.diagnostics());
+    }
+
+    @Test
+    void formatsALargerLimitInBytesAndMebibytes() {
+        assertEquals("512 bytes", io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(512));
+        assertEquals("10485760 bytes (10 MiB)",
+                io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(10L * 1024 * 1024));
     }
 }

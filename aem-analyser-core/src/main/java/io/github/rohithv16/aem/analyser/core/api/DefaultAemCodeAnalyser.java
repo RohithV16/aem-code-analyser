@@ -50,6 +50,9 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
     @Override
     public AnalysisReport analyze(AnalysisContext context) throws AnalysisException {
         long start = System.nanoTime();
+        // The budget is fixed before the first file is read, so discovery, parsing, rules, CPD and
+        // Sonar all share one wall-clock deadline instead of just the Java parse loop (#136).
+        Budget budget = Budget.of(context);
         Map<String, Long> phases = new LinkedHashMap<>();
         io.github.rohithv16.aem.analyser.core.util.DiagnosticSink diagnostics =
                 new io.github.rohithv16.aem.analyser.core.util.DiagnosticSink();
@@ -67,18 +70,21 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                                 context.projectRoot(), context.maxFileSizeBytes())
                         : io.github.rohithv16.aem.analyser.core.parser.cache.ParseCache.disabled();
         try (ProjectDiscoveryEngine discovery = new ProjectDiscoveryEngine(inventory, diagnostics)) {
+            budget.check("the file inventory walk");
             ProjectDiscoveryEngine.DiscoveryResult discoveryResult =
                     discovery.discover(context.projectRoot(), context.activeProfiles());
             phases.put("discovery", elapsedMillis(phaseStart));
+            budget.check("project discovery");
 
             // ── Phase A: parallel extraction (worker threads; ASTs freed immediately) ──
             phaseStart = System.nanoTime();
             List<JavaSourceParseResult> javaResults =
                     parseJavaSourcesParallel(context, inventory, discoveryResult.modules(), diagnostics,
-                            parseCache);
+                            parseCache, budget);
             List<OsgiConfigDefinition> configs =
                     parseOsgiConfigs(context, discoveryResult.modules(), diagnostics, parseCache);
             phases.put("parse", elapsedMillis(phaseStart));
+            budget.check("Java and OSGi configuration parsing");
 
             // ── Phase A2: HTL & Component scanning ──────────────────────────────
             phaseStart = System.nanoTime();
@@ -113,16 +119,19 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                         .forEach(cqComponents::add);
             }
             phases.put("htl", elapsedMillis(phaseStart));
+            budget.check("HTL and component scanning");
 
             // Dependency bytecode indexing
             phaseStart = System.nanoTime();
             DependencyBytecodeIndexer.DependencyIndex dependencyIndex = indexDependencies(context, diagnostics);
+            budget.check("dependency bytecode indexing");
 
             // ── Phase B/C/D: thread-confined graph ingestion ─────────────────────
             ReferenceGraphBuilder builder = new ReferenceGraphBuilder();
             ReferenceGraphBuilder.GraphBuildResult buildResult = builder.build(new ReferenceGraphBuilder.GraphInput(
                     discoveryResult.modules(), javaResults, configs, dependencyIndex, context.projectRoot()));
             phases.put("graph", elapsedMillis(phaseStart));
+            budget.check("reference graph building");
 
             Set<String> exportedPatterns = new LinkedHashSet<>(buildResult.exportedPatterns());
             javaResults.forEach(java -> exportedPatterns.addAll(java.exportedPackages()));
@@ -135,8 +144,12 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                     htlIncludes, htlResources, inventory);
             List<Violation> violations = new ArrayList<>();
             for (RuleEvaluator rule : rules) {
+                // Between evaluators, not inside one: a rule cannot be interrupted safely, but no
+                // further rule starts once the budget is gone.
+                budget.check("rule evaluation (" + rule.getRuleId() + ")");
                 violations.addAll(rule.evaluate(ruleContext));
             }
+            budget.check("rule evaluation");
             violations.sort(Comparator.comparing(Violation::filePath)
                     .thenComparing(v -> v.region().startLine())
                     .thenComparing(Violation::ruleId));
@@ -149,6 +162,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             violations.addAll(pmdResult.violations());
             var codeMetrics = pmdResult.metrics();
             phases.put("cpd", elapsedMillis(phaseStart));
+            budget.check("duplicate detection");
 
             // ── Embedded SonarSource Java Analysis ───────────────────────────────
             // The Sonar pass consumes discovery's Java file set and the run's filters, so
@@ -165,6 +179,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                                 .isSuppressed(context.projectRoot(), v))
                         .toList());
                 phases.put("sonar", elapsedMillis(phaseStart));
+                budget.check("SonarJava analysis");
             }
 
             phaseStart = System.nanoTime();
@@ -189,6 +204,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             var coverageEngine = new io.github.rohithv16.aem.analyser.core.discovery.CoverageDiscoveryEngine();
             var coverageReport = coverageEngine.discover(context.projectRoot(), discoveryResult.modules());
             phases.put("coverage", elapsedMillis(phaseStart));
+            budget.check("coverage discovery");
 
             // A changed-only run sees a subset of the tree; pruning from it would delete the
             // parse results of every file it did not look at.
@@ -196,14 +212,57 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                 parseCache.prune();
             }
 
+            budget.check("report assembly");
             long durationMillis = (System.nanoTime() - start) / 1_000_000;
             return new AnalysisReport(context.projectRoot(), scanStatistics(discoveryResult, buildResult, htlUsages.size(), cqComponents.size()),
                     violations, durationMillis, coverageReport, codeMetrics, diagnostics.diagnostics())
                     .withAcceptedViolations(acceptedByDirective)
                     .withPhaseMillis(phases)
                     .withCacheSummary(parseCache.isEnabled() ? parseCache.summary() : null);
+        } catch (AnalysisTimeout timeout) {
+            // An incomplete run is not a verdict: the CLI exits non-zero and never prints a gate
+            // result, so a truncated scan cannot be mistaken for a clean one.
+            throw new AnalysisException(timeout.getMessage());
         } catch (IOException | RuntimeException e) {
             throw new AnalysisException("Analysis failed: " + e.getMessage(), e);
+        }
+    }
+
+    /** One wall-clock budget shared by every phase; checked between units of work. */
+    private static final class Budget {
+
+        private final long timeoutMillis;
+        private final long deadlineNanos;
+
+        private Budget(long timeoutMillis, long deadlineNanos) {
+            this.timeoutMillis = timeoutMillis;
+            this.deadlineNanos = deadlineNanos;
+        }
+
+        static Budget of(AnalysisContext context) {
+            long millis = context.timeoutMillis();
+            return new Budget(millis,
+                    millis > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis) : 0L);
+        }
+
+        /** Throws once the budget is gone, naming the phase that was running or about to start. */
+        void check(String phase) {
+            if (deadlineNanos > 0 && System.nanoTime() >= deadlineNanos) {
+                throw new AnalysisTimeout(phase, timeoutMillis);
+            }
+        }
+    }
+
+    /** Raised when {@code --timeout} expires: the run is incomplete, never a gate verdict. */
+    private static final class AnalysisTimeout extends RuntimeException {
+        AnalysisTimeout(String phase, long budgetMillis) {
+            super("did not complete: the --timeout budget of " + label(budgetMillis)
+                    + " expired during " + phase + ". The scan is incomplete, so no gate verdict is"
+                    + " reported; raise --timeout, split the reactor, or narrow the run with --changed-only.");
+        }
+
+        private static String label(long millis) {
+            return millis % 1000 == 0 ? (millis / 1000) + " s" : millis + " ms";
         }
     }
 
@@ -254,7 +313,8 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                                                                  io.github.rohithv16.aem.analyser.core.discovery.FileInventory inventory,
                                                                  List<io.github.rohithv16.aem.analyser.core.model.discovery.ModuleDescriptor> modules,
                                                                  io.github.rohithv16.aem.analyser.core.util.DiagnosticSink diagnostics,
-                                                                 io.github.rohithv16.aem.analyser.core.parser.cache.ParseCache cache)
+                                                                 io.github.rohithv16.aem.analyser.core.parser.cache.ParseCache cache,
+                                                                 Budget budget)
             throws IOException {
         List<Path> javaFiles = new ArrayList<>();
         for (ModuleDescriptor module : modules) {
@@ -272,7 +332,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                     try {
                         if (Files.size(file) > context.maxFileSizeBytes()) {
                             diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
-                                    file, "exceeds " + (context.maxFileSizeBytes() / (1024 * 1024)) + " MiB");
+                                    file, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(context.maxFileSizeBytes()));
                         } else if (isChanged(context, file)) {
                             javaFiles.add(file);
                         }
@@ -293,9 +353,6 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
         // a PID renamed in one file changes what every other file's parse produces.
         cache.setProjectConstants(projectConstants);
         List<JavaSourceParseResult> results = new ArrayList<>(javaFiles.size());
-        long deadlineNanos = context.timeoutMillis() > 0
-                ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(context.timeoutMillis())
-                : 0;
         ExecutorService workers = Executors.newFixedThreadPool(context.workerThreads());
         try {
             List<Future<JavaSourceParseResult>> futures = new ArrayList<>(javaFiles.size());
@@ -312,27 +369,17 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             }
             for (int i = 0; i < futures.size(); i++) {
                 Path javaFile = javaFiles.get(i);
+                // The shared budget, not a private parse deadline: expiry stops the whole run and is
+                // reported as incomplete instead of returning a partial result as a gate verdict.
+                budget.check("Java parsing");
                 try {
-                    if (deadlineNanos > 0) {
-                        long remaining = deadlineNanos - System.nanoTime();
-                        if (remaining <= 0) {
-                            throw new java.util.concurrent.TimeoutException();
-                        }
-                        results.add(futures.get(i).get(remaining, TimeUnit.NANOSECONDS));
-                    } else {
-                        results.add(futures.get(i).get());
-                    }
+                    results.add(futures.get(i).get());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("Java parsing interrupted", e);
                 } catch (java.util.concurrent.ExecutionException e) {
                     diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.JAVA_PARSE_ERROR,
                             javaFile, io.github.rohithv16.aem.analyser.core.util.DiagnosticSink.reasonOf(e));
-                } catch (java.util.concurrent.TimeoutException e) {
-                    futures.forEach(future -> future.cancel(true));
-                    diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.ANALYSIS_TIMEOUT,
-                            context.projectRoot(), "analysis exceeded " + context.timeoutMillis() + " ms");
-                    break;
                 }
             }
         } finally {
@@ -372,7 +419,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                 try {
                     if (Files.size(configPath) > context.maxFileSizeBytes()) {
                         diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
-                                configPath, "exceeds " + (context.maxFileSizeBytes() / (1024 * 1024)) + " MiB");
+                                configPath, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(context.maxFileSizeBytes()));
                         continue;
                     }
                 } catch (IOException e) {

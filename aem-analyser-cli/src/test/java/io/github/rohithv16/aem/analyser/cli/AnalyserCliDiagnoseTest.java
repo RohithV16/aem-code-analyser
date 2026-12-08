@@ -64,6 +64,22 @@ class AnalyserCliDiagnoseTest {
                 "no bundle may be written for a finding that does not exist");
     }
 
+    /** SonarJava findings carry a colon in their id; the selector must still address them. */
+    @Test
+    void writesABundleForASonarJavaFinding(@TempDir Path project) throws Exception {
+        CliTestSupport.writeSystemOutProject(project);
+        Path out = project.resolve("diag");
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "--no-html", "--no-cache",
+                "-o", out.toString(),
+                "--diagnose", "java:S106:core/src/main/java/com/acme/Foo.java:4");
+
+        assertEquals(0, run.exitCode(), run.output() + run.errors());
+        Path zip = out.resolve("aem-analyser-diagnose-java_S106.zip");
+        assertTrue(Files.isRegularFile(zip), "the bundle must be written: " + run.errors());
+        assertTrue(readZip(zip).get("issue.md").contains("java:S106"));
+    }
+
     @Test
     void rejectsMalformedSelector(@TempDir Path project) throws Exception {
         CliTestSupport.writePageManagerProject(project);

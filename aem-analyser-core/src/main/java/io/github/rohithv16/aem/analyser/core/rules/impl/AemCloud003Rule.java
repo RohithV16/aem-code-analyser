@@ -4,7 +4,6 @@ import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.graph.node.ConfigPropertyNode;
 import io.github.rohithv16.aem.analyser.core.model.graph.node.OSGiConfigNode;
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
-import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.model.serviceuser.SubserviceCall;
 import io.github.rohithv16.aem.analyser.core.rules.RuleContext;
@@ -200,7 +199,7 @@ public final class AemCloud003Rule implements RuleEvaluator {
                 Path cfgPath = config != null ? config.getFilePath() : null;
                 violations.add(new Violation(
                         RuleId.AEM_CLOUD_003.id(),
-                        Severity.WARNING,
+                        RuleId.AEM_CLOUD_003.severityFor("UNRESOLVED_SERVICE_USER"),
                         "UNRESOLVED_SERVICE_USER",
                         "Service user '" + user + "' mapped for subservice '" + subservice
                                 + "' in ServiceUserMapperImpl.amended is not declared in any repoinit script, JCR rep:SystemUser package, or ACL configuration.",

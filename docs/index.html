@@ -86,7 +86,7 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
   <div class="shell">
     <div class="band__head">
       <h2>What it finds</h2>
-      <p>Seven rule families covering what per-module tools, Java-only analysers and manual review all miss.</p>
+      <p>Nine rule families covering what per-module tools, Java-only analysers and manual review all miss.</p>
     </div>
 
     <div class="ledger">
@@ -94,7 +94,7 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
         <div class="ledger__term">Dead code</div>
         <div>
           <div class="ledger__say">Code, configuration and content that nothing consumes any more.</div>
-          <div class="ledger__eg">AEM-DEAD-001 … 005</div>
+          <div class="ledger__eg">AEM-DEAD-001 … 007</div>
         </div>
         <div class="ledger__eg">
           OSGi configurations whose PID matches no component, OCD properties nothing reads,
@@ -106,7 +106,7 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
         <div class="ledger__term">Duplication</div>
         <div>
           <div class="ledger__say">Two things claiming the same request or the same PID.</div>
-          <div class="ledger__eg">AEM-DUP-001 … 010</div>
+          <div class="ledger__eg">AEM-DUP-001 … 003, 010</div>
         </div>
         <div class="ledger__eg">
           Duplicate servlet endpoints, conflicting configuration for one PID, two models bound to
@@ -118,7 +118,7 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
         <div class="ledger__term">Cloud Service parity</div>
         <div>
           <div class="ledger__say">The checks Cloud Manager runs, available before you push.</div>
-          <div class="ledger__eg">AEM-CLOUD-001 … 005</div>
+          <div class="ledger__eg">AEM-CLOUD-001 … 010</div>
         </div>
         <div class="ledger__eg">
           Plaintext secrets, JSPs, unmapped service users, deprecated APIs and configuration in
@@ -130,7 +130,7 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
         <div class="ledger__term">Quality gates</div>
         <div>
           <div class="ledger__say">Rule ids that mirror Cloud Manager, so waivers keep their meaning.</div>
-          <div class="ledger__eg">AEM-QUAL-001 … 005</div>
+          <div class="ledger__eg">AEM-QUAL-001 … 008</div>
         </div>
         <div class="ledger__eg">
           CQBP-75 path-bound servlets, CQBP-84 provider-type implementations, AMSCORE-554 scheduler
@@ -154,7 +154,7 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
         <div class="ledger__term">Component compatibility</div>
         <div>
           <div class="ledger__say">Components that stop working when authoring moves to Touch UI.</div>
-          <div class="ledger__eg">AEM-COMP-001</div>
+          <div class="ledger__eg">AEM-COMP-001 … 002</div>
         </div>
         <div class="ledger__eg">
           Classic UI <code>dialog.xml</code> definitions that AEM as a Cloud Service cannot edit.
@@ -170,6 +170,30 @@ java -jar aem-analyser-cli.jar ~/my-aem-project</code></pre>
         <div class="ledger__eg">
           <code>context='unsafe'</code> in HTL (invisible to any bytecode-level rule) and
           request parameters flowing into redirects or outbound requests.
+        </div>
+      </div>
+
+      <div class="ledger__row">
+        <div class="ledger__term">Accessibility</div>
+        <div>
+          <div class="ledger__say">WCAG defects visible in the HTL markup, before a page renders.</div>
+          <div class="ledger__eg">AEM-A11Y-001 … 002</div>
+        </div>
+        <div class="ledger__eg">
+          Images with no alt text and links with no accessible name — two WCAG 1.1.1 / 2.4.4
+          failures the template itself proves, which axe and Lighthouse only catch after deployment.
+        </div>
+      </div>
+
+      <div class="ledger__row">
+        <div class="ledger__term">Workflow integrity</div>
+        <div>
+          <div class="ledger__say">Workflow launchers, models and steps that resolve to nothing.</div>
+          <div class="ledger__eg">AEM-WF-001</div>
+        </div>
+        <div class="ledger__eg">
+          A launcher pointing at a workflow model, or a PROCESS step at a Java class, that no bundle
+          in the reactor ships — so the workflow silently never starts.
         </div>
       </div>
     </div>
@@ -295,8 +319,8 @@ scripts/run-from-source.sh ~/my-aem-project</code></pre>
         <li><code>report</code> never fails the build: it only writes reports.</li>
         <li><code>check</code> fails the build when the gate trips — any ERROR finding by default,
           or whatever <code>--fail-on</code> / the coverage and duplication thresholds say.</li>
-        <li>CLI exit codes: <code>0</code> clean · <code>1</code> gate failed · <code>2</code> the analysis
-          itself could not run.</li>
+        <li>CLI exit codes: <code>0</code> clean · <code>1</code> gate failed · <code>2</code> usage
+          error or unreadable input · <code>3</code> the analyser crashed.</li>
       </ul>
     </div>
   </div>
@@ -316,7 +340,7 @@ scripts/run-from-source.sh ~/my-aem-project</code></pre>
         </thead>
         <tbody>
           <tr>
-            <td class="mono">DEAD</td><td class="mono">8</td>
+            <td class="mono">DEAD</td><td class="mono">10</td>
             <td>Code, configuration and content with no remaining consumer</td>
             <td><a href="{{ site.baseurl }}/issues/#family-dead">Open →</a></td>
           </tr>
@@ -326,7 +350,7 @@ scripts/run-from-source.sh ~/my-aem-project</code></pre>
             <td><a href="{{ site.baseurl }}/issues/#family-dup">Open →</a></td>
           </tr>
           <tr>
-            <td class="mono">QUAL</td><td class="mono">6</td>
+            <td class="mono">QUAL</td><td class="mono">8</td>
             <td>Cloud Manager quality checks and thread safety</td>
             <td><a href="{{ site.baseurl }}/issues/#family-qual">Open →</a></td>
           </tr>
@@ -336,7 +360,7 @@ scripts/run-from-source.sh ~/my-aem-project</code></pre>
             <td><a href="{{ site.baseurl }}/issues/#family-perf">Open →</a></td>
           </tr>
           <tr>
-            <td class="mono">CLOUD</td><td class="mono">5</td>
+            <td class="mono">CLOUD</td><td class="mono">10</td>
             <td>Cloud Service compatibility and secrets</td>
             <td><a href="{{ site.baseurl }}/issues/#family-cloud">Open →</a></td>
           </tr>
@@ -346,9 +370,19 @@ scripts/run-from-source.sh ~/my-aem-project</code></pre>
             <td><a href="{{ site.baseurl }}/issues/#family-sec">Open →</a></td>
           </tr>
           <tr>
-            <td class="mono">COMP</td><td class="mono">1</td>
-            <td>Deprecated Classic UI dialogs</td>
+            <td class="mono">COMP</td><td class="mono">2</td>
+            <td>Classic UI dialogs and resource-type component wiring</td>
             <td><a href="{{ site.baseurl }}/issues/#family-comp">Open →</a></td>
+          </tr>
+          <tr>
+            <td class="mono">A11Y</td><td class="mono">2</td>
+            <td>HTL accessibility: alt text and accessible link names</td>
+            <td><a href="{{ site.baseurl }}/issues/#family-a11y">Open →</a></td>
+          </tr>
+          <tr>
+            <td class="mono">WF</td><td class="mono">1</td>
+            <td>Workflow launchers and steps that resolve to nothing</td>
+            <td><a href="{{ site.baseurl }}/issues/#family-wf">Open →</a></td>
           </tr>
         </tbody>
       </table>

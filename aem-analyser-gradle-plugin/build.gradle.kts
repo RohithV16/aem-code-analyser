@@ -129,6 +129,12 @@ publishing {
 
 tasks.test {
     useJUnitPlatform()
+    // Gradle's distribution ships javaparser 3.17.0, which lands on the test JVM's flat classpath
+    // ahead of the 3.28.2 the analyser compiles against (its `LanguageLevel.JAVA_21` did not exist
+    // in 3.17). Tests that drive the core API directly — the baseline fingerprints — need the
+    // pinned version to win. The plugin's own classloader in a real build is isolated, so this is
+    // a test-only concern.
+    classpath = classpath.filter { !it.name.startsWith("javaparser-core-3.17") }
 }
 
 tasks.withType<JavaCompile>().configureEach {

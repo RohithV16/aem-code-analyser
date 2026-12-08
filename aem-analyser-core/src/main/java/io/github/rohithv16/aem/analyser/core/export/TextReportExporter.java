@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.analyser.core.export;
 
+import io.github.rohithv16.aem.analyser.core.model.report.AcceptanceOrigin;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisReport;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 
@@ -47,7 +48,15 @@ public final class TextReportExporter implements ReportExporter {
                 + ":" + column
                 + ": " + severityInitial(violation)
                 + " " + violation.ruleId()
-                + " " + oneLine(violation.message());
+                + " " + acceptanceMarker(violation) + oneLine(violation.message());
+    }
+
+    /**
+     * Marker for a finding a baseline accepted. It lives here rather than in the message because the
+     * message is hashed into the fingerprint baselines and SARIF use (#126).
+     */
+    static String acceptanceMarker(Violation violation) {
+        return violation.acceptance() == AcceptanceOrigin.BASELINE ? "[baseline] " : "";
     }
 
     /** Stable single-letter severity: the first letter of the severity name. */

@@ -255,6 +255,96 @@ public abstract class AbstractAnalyserMojo extends AbstractMojo {
         return builder.build();
     }
 
+    /** Severity thresholds the committed gate may name, the same value space as the CLI. */
+    private static final Set<String> GATE_SEVERITIES = Set.of("NONE", "ERROR", "WARNING", "INFO");
+
+    /** Committed baseline the CLI and the Maven goals read when no path is configured. */
+    private static final String DEFAULT_BASELINE_FILE = ".aem-analyser-baseline.json";
+
+    /**
+     * Issue #110: seeds the gate parameters from the committed {@code gate:} block.
+     *
+     * <p>The CLI has always honoured this block, so a project that pins {@code gate: failOn: NONE}
+     * (or {@code maxWarnings}) was green on a laptop and red in {@code mvn verify} on the same tree.
+     * The layering is the CLI's: the file supplies defaults, an explicitly set
+     * {@code aem-analyser.*} parameter still wins, and an invalid value in the file fails the build
+     * instead of being ignored.
+     *
+     * <p>{@code gate.failOnWarning: true} has no Maven switch of its own; it is the YAML spelling of
+     * {@code --fail-on-warning}, which both the CLI and the Gradle plugin express as the
+     * {@code WARNING} threshold, so that is what it seeds here.
+     */
+    protected void applyConfigGate(Path root) throws MojoExecutionException {
+        io.github.rohithv16.aem.analyser.core.config.AnalyserConfig.Gate gate =
+                activeConfig == null ? null : activeConfig.gate();
+        if (gate == null || gate.isEmpty()) {
+            return;
+        }
+        String origin = configOrigin();
+        List<String> applied = new ArrayList<>();
+
+        if (failOn == null && gate.failOn() != null && !gate.failOn().isBlank()) {
+            String candidate = gate.failOn().strip().toUpperCase(Locale.ROOT);
+            if (!GATE_SEVERITIES.contains(candidate)) {
+                throw new MojoExecutionException("Configuration " + origin
+                        + ": gate.failOn must be NONE, ERROR, WARNING or INFO, got '"
+                        + gate.failOn() + "'.");
+            }
+            failOn = candidate;
+            applied.add("failOn=" + candidate);
+        } else if (failOn == null && Boolean.TRUE.equals(gate.failOnWarning())) {
+            failOn = "WARNING";
+            applied.add("failOn=WARNING (gate.failOnWarning)");
+        }
+        if (maxWarnings == null && gate.maxWarnings() != null) {
+            if (gate.maxWarnings() < 0) {
+                throw new MojoExecutionException("Configuration " + origin
+                        + ": gate.maxWarnings must be 0 or greater, got " + gate.maxWarnings() + ".");
+            }
+            maxWarnings = gate.maxWarnings();
+            applied.add("maxWarnings=" + maxWarnings);
+        }
+        if (minCoverage == null && gate.minCoverage() != null) {
+            if (gate.minCoverage() < 0 || gate.minCoverage() > 100) {
+                throw new MojoExecutionException("Configuration " + origin
+                        + ": gate.minCoverage must be between 0 and 100, got "
+                        + gate.minCoverage() + ".");
+            }
+            minCoverage = gate.minCoverage();
+            applied.add("minCoverage=" + minCoverage);
+        }
+        if (maxDuplication == null && gate.maxDuplication() != null) {
+            if (gate.maxDuplication() < 0 || gate.maxDuplication() > 100) {
+                throw new MojoExecutionException("Configuration " + origin
+                        + ": gate.maxDuplication must be between 0 and 100, got "
+                        + gate.maxDuplication() + ".");
+            }
+            maxDuplication = gate.maxDuplication();
+            applied.add("maxDuplication=" + maxDuplication);
+        }
+        if (formats == null && gate.formats() != null && !gate.formats().isEmpty()) {
+            formats = String.join(",", gate.formats());
+            applied.add("formats=" + formats);
+        }
+        if (outputFile == null && gate.output() != null && !gate.output().isBlank()) {
+            outputFile = root.resolve(gate.output().strip()).toFile();
+            applied.add("output=" + gate.output().strip());
+        }
+        if (!applied.isEmpty()) {
+            getLog().info("AEM Code Analyser: quality gate from " + origin + ": "
+                    + String.join(", ", applied)
+                    + " (an explicit aem-analyser.* parameter overrides each value).");
+        }
+    }
+
+    /** The file the gate came from, for the log line and for messages about an invalid value. */
+    private String configOrigin() {
+        if (configFile != null && configFile.getName() != null) {
+            return configFile.getName();
+        }
+        return io.github.rohithv16.aem.analyser.core.config.AnalyserConfigLoader.DEFAULT_FILE;
+    }
+
     /**
      * Parses the configured formats, validating them eagerly so users get a clear build error
      * instead of a raw {@link IllegalArgumentException} stack trace.
@@ -282,28 +372,49 @@ public abstract class AbstractAnalyserMojo extends AbstractMojo {
     }
 
     protected AnalysisReport applyBaseline(Path root, AnalysisReport report) throws MojoExecutionException {
-        Path path = baseline != null ? baseline.toPath().toAbsolutePath().normalize() : null;
-        Path defaultPath = root.resolve(".aem-analyser-baseline.json");
-        try {
-            if (updateBaseline) {
-                if (path == null) {
-                    path = defaultPath;
-                }
+        Path path = baseline == null ? root.resolve(DEFAULT_BASELINE_FILE) : baselinePath();
+        if (updateBaseline) {
+            try {
                 io.github.rohithv16.aem.analyser.core.baseline.BaselineStore.save(path, report);
-                getLog().info("AEM Code Analyser: baseline written to " + path + " ("
-                        + report.violations().size() + " finding(s) accepted).");
-            } else if (path == null && java.nio.file.Files.isRegularFile(defaultPath)) {
-                path = defaultPath;
+            } catch (IOException e) {
+                throw new MojoExecutionException("Unable to write the baseline: " + e.getMessage(), e);
             }
-            if (path == null) {
-                return report;
+            getLog().info("AEM Code Analyser: baseline written to " + path + " ("
+                    + report.violations().size() + " finding(s) accepted).");
+        }
+        if (!updateBaseline && baseline == null && !java.nio.file.Files.isRegularFile(path)) {
+            return report;
+        }
+        return filterBaseline(path, report, !updateBaseline);
+    }
+
+    /**
+     * Applies the accepted-findings baseline without ever writing it.
+     *
+     * <p>Documentation goals ({@code mvn site}) use this: a page must report the same findings the
+     * gate sees, but generating documentation must not create or rewrite the project's baseline.
+     */
+    protected AnalysisReport filterBaseline(Path root, AnalysisReport report) throws MojoExecutionException {
+        Path path = baseline == null ? root.resolve(DEFAULT_BASELINE_FILE) : baselinePath();
+        if (!java.nio.file.Files.isRegularFile(path)) {
+            return report;
+        }
+        return filterBaseline(path, report, true);
+    }
+
+    private Path baselinePath() {
+        return baseline.toPath().toAbsolutePath().normalize();
+    }
+
+    private AnalysisReport filterBaseline(Path path, AnalysisReport report, boolean warnIfMissing)
+            throws MojoExecutionException {
+        if (!java.nio.file.Files.isRegularFile(path)) {
+            if (warnIfMissing) {
+                getLog().warn("AEM Code Analyser: baseline file not found: " + path);
             }
-            if (!java.nio.file.Files.isRegularFile(path)) {
-                if (!updateBaseline) {
-                    getLog().warn("AEM Code Analyser: baseline file not found: " + path);
-                }
-                return report;
-            }
+            return report;
+        }
+        try {
             var loaded = io.github.rohithv16.aem.analyser.core.baseline.BaselineStore.load(path);
             int suppressed = (int) report.violations().stream()
                     .filter(v -> loaded.contains(io.github.rohithv16.aem.analyser.core.baseline.Fingerprint.of(v)))

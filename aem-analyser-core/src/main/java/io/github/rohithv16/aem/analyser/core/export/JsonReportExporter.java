@@ -58,8 +58,11 @@ public final class JsonReportExporter implements ReportExporter {
         root.put("summary", summary(report));
 
         List<Map<String, Object>> violations = new ArrayList<>();
-        for (Violation violation : report.violations()) {
-            violations.add(violation(violation));
+        // The published identity is unique per occurrence (see Fingerprint#exportedIdentities), so
+        // a dashboard keyed by it never merges two same-message findings in one file (#116).
+        List<String> fingerprints = Fingerprint.exportedIdentities(report.violations());
+        for (int i = 0; i < report.violations().size(); i++) {
+            violations.add(violation(report.violations().get(i), fingerprints.get(i)));
         }
         root.put("violations", violations);
 
@@ -89,9 +92,11 @@ public final class JsonReportExporter implements ReportExporter {
     /**
      * One finding. Field names are part of the contract: {@code ruleId}/{@code filePath} match the
      * model, {@code startLine} etc. are 1-based like every other exporter, and {@code fingerprint}
-     * is the same stable identity baselines and SARIF {@code partialFingerprints} use.
+     * is the same stable identity SARIF {@code partialFingerprints} and the GitLab exporter publish.
+     * It is the baseline value with an occurrence suffix ({@code base:2}) when several findings
+     * share one baseline identity, so the value is unique within the document.
      */
-    private Map<String, Object> violation(Violation violation) {
+    private Map<String, Object> violation(Violation violation, String fingerprint) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("ruleId", violation.ruleId());
         entry.put("severity", violation.severity().name());
@@ -105,7 +110,7 @@ public final class JsonReportExporter implements ReportExporter {
         entry.put("endLine", violation.region().endLine());
         entry.put("endColumn", violation.region().endColumn());
         violation.targetPidOpt().ifPresent(pid -> entry.put("targetPid", pid));
-        entry.put("fingerprint", Fingerprint.of(violation));
+        entry.put("fingerprint", fingerprint);
         violation.remediationOpt().ifPresent(remediation -> entry.put("remediation", remediation));
         entry.put("rule", rule(violation.ruleId()));
         return entry;

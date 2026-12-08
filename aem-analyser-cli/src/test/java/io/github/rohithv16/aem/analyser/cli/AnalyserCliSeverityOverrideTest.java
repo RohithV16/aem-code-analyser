@@ -44,6 +44,21 @@ class AnalyserCliSeverityOverrideTest {
         assertFalse(run.output().contains("AEM-QUAL-003"), run.output());
     }
 
+    /** The ids the report prints are the ids the flags accept, including the SonarJava ones (#128). */
+    @Test
+    void sonarJavaRuleIdsAreAddressableByExplainAndSeverity(@TempDir Path project) throws Exception {
+        CliTestSupport.writeSystemOutProject(project);
+
+        CliTestSupport.Run explain = CliTestSupport.run(project, "--explain", "java:S106");
+        assertEquals(0, explain.exitCode(), explain.errors());
+        assertTrue(explain.output().contains("java:S106"), explain.output());
+
+        CliTestSupport.Run run = CliTestSupport.run(project, "-f", "CONSOLE", "--no-html", "--no-cache",
+                "--severity", "java:S106=OFF");
+        assertEquals(0, run.exitCode(), run.errors());
+        assertFalse(run.output().contains("java:S106"), "the finding must be disabled:\n" + run.output());
+    }
+
     @Test
     void cliWinsOverTheConfigFile(@TempDir Path project) throws Exception {
         CliTestSupport.writeSchedulerProject(project);

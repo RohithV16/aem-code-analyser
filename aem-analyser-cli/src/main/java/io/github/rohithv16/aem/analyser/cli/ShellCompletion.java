@@ -1,12 +1,15 @@
 package io.github.rohithv16.aem.analyser.cli;
 
+import picocli.AutoComplete;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Model.OptionSpec;
 import picocli.CommandLine.Model.PositionalParamSpec;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Generates zsh and fish completion scripts from the command model.
@@ -21,13 +24,55 @@ final class ShellCompletion {
     private ShellCompletion() {
     }
 
+    /**
+     * picocli's bash script with the option names its generator omits.
+     *
+     * <p>picocli 4.7.6 writes each option's literal names into {@code flag_opts}/{@code arg_opts}
+     * and never emits the negated name a {@code negatable} option gets from the parser, so
+     * {@code --no-cache} and {@code --no-sonar} were not completable in bash while zsh and fish (both
+     * rendered from {@code spec.options()}) had them. Rebuilding the list from the same model keeps
+     * the three shells in step and survives a new negatable flag.</p>
+     */
+    static String bash(picocli.CommandLine commandLine) {
+        return completeMissingOptionNames(
+                AutoComplete.bash(commandLine.getCommandName(), commandLine), commandLine.getCommandSpec());
+    }
+
+    /** Adds every declared option name the bash script's static lists do not mention. */
+    private static String completeMissingOptionNames(String script, CommandSpec spec) {
+        String flagMarker = "local flag_opts=\"";
+        int start = script.indexOf(flagMarker);
+        if (start < 0) {
+            return script;
+        }
+        start += flagMarker.length();
+        int end = script.indexOf('"', start);
+        if (end < 0) {
+            return script;
+        }
+        LinkedHashSet<String> present = new LinkedHashSet<>(List.of(script.substring(start, end).split("\\s+")));
+        List<String> missing = new ArrayList<>();
+        for (OptionSpec option : spec.options()) {
+            for (String name : namesWithNegations(option, spec)) {
+                if (!present.contains(name) && !missing.contains(name)) {
+                    missing.add(name);
+                }
+            }
+        }
+        if (missing.isEmpty()) {
+            return script;
+        }
+        return script.substring(0, start) + script.substring(start, end).strip()
+                + " " + String.join(" ", missing) + script.substring(end);
+    }
+
     /** A native zsh {@code _arguments} script, including the static value candidates. */
     static String zsh(CommandSpec spec) {
         String name = spec.name();
         String function = "_" + name.replace('-', '_');
         List<String> lines = new ArrayList<>();
         for (OptionSpec option : spec.options()) {
-            lines.add("    " + zshOption(option));
+            lines.add("    " + zshOption(option, spec));
         }
         for (PositionalParamSpec positional : spec.positionalParameters()) {
             lines.add("    '::" + labelOf(positional.paramLabel()) + ":_files -/'");
@@ -52,8 +97,8 @@ final class ShellCompletion {
      * the quotes: zsh only expands {@code {-p,--project-root}} when it is unquoted, and a quoted
      * brace group is a literal that never matches.
      */
-    private static String zshOption(OptionSpec option) {
-        List<String> names = List.of(option.names());
+    private static String zshOption(OptionSpec option, CommandSpec spec) {
+        List<String> names = namesWithNegations(option, spec);
         StringBuilder line = new StringBuilder();
         if (names.size() > 1) {
             line.append('{').append(String.join(",", names)).append('}');
@@ -84,7 +129,7 @@ final class ShellCompletion {
         for (OptionSpec option : spec.options()) {
             List<String> longs = new ArrayList<>();
             List<String> shorts = new ArrayList<>();
-            for (String optionName : option.names()) {
+            for (String optionName : namesWithNegations(option, spec)) {
                 if (optionName.startsWith("--")) {
                     longs.add(optionName.substring(2));
                 } else if (optionName.length() == 2 && optionName.startsWith("-")) {
@@ -114,6 +159,22 @@ final class ShellCompletion {
             }
         }
         return script.toString();
+    }
+
+    /**
+     * Every name the parser accepts for one option, including the negated spelling picocli
+     * synthesises for {@code negatable} options ({@code --no-cache}, {@code --no-sonar}). The
+     * generated script has to complete those too: they are the long hyphenated switches a user is
+     * least likely to spell from memory.
+     */
+    private static List<String> namesWithNegations(OptionSpec option, CommandSpec spec) {
+        List<String> names = new ArrayList<>(List.of(option.names()));
+        for (Map.Entry<String, OptionSpec> negated : spec.negatedOptionsMap().entrySet()) {
+            if (negated.getValue() == option && !names.contains(negated.getKey())) {
+                names.add(negated.getKey());
+            }
+        }
+        return names;
     }
 
     private static boolean takesValue(OptionSpec option) {

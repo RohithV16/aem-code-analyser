@@ -29,15 +29,18 @@ description: "Download the released jar, check its SHA-256 against the release's
 <pre><code>HOST=https://github.com/RohithV16/aem-code-analyser
 curl -LO "$HOST/releases/latest/download/aem-analyser-cli.jar"
 curl -LO "$HOST/releases/latest/download/SHA256SUMS.txt"
-sha256sum -c SHA256SUMS.txt</code></pre>
+grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | sha256sum -c -</code></pre>
       </div>
       <div class="code code--shell">
         <div class="code__bar"><span class="code__label">bash · macOS (no sha256sum)</span></div>
-<pre><code>shasum -a 256 -c SHA256SUMS.txt</code></pre>
+<pre><code>grep ' aem-analyser-cli\.jar$' SHA256SUMS.txt | shasum -a 256 -c -</code></pre>
       </div>
       <p class="muted">
-        Both print <code>aem-analyser-cli.jar: OK</code>. Anything else — a missing file, a
+        It prints <code>aem-analyser-cli.jar: OK</code>. Anything else — a missing file, a
         <code>FAILED</code> line — means the download did not match the release; stop there.
+        The manifest lists every published asset (the core and plugin jars too), so check the one
+        file you downloaded: <code>sha256sum -c SHA256SUMS.txt</code> on its own reports the jars you
+        did not download as missing and exits <code>1</code> on a good download.
       </p>
     </li>
 

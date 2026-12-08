@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
   clean build replays `FROM-CACHE` — subproject `build/` directories excluded, so a multi-module
   build caches too. It reads the committed `.aem-analyser.yml` (disabled rules, allowlists and the
   `gate:` block) and analyses a project without a `pom.xml` from its `settings.gradle(.kts)` module
-  graph. The same `failOn`/`enableSonar`/`maxWarnings` knobs as the Maven plugin, because a project
+  graph, applies the committed `.aem-analyser-baseline.json` (or `aemAnalyser { baseline = ... }`),
+  and takes the same `failOn`/`enableSonar`/`maxWarnings` knobs as the Maven plugin, because a project
   that moves between the two must not discover a different gate. The release workflow publishes the
   plugin marker and artifact to GitHub Packages. `scripts/run-gradle-plugin-check.sh` proves the
   published coordinate, all four cache/gate states, and the failing exit code.
@@ -111,6 +112,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **AEM-CLOUD-009 and AEM-CLOUD-010 are published as ERROR.** Their fatal subtypes (a container
+  that ships its own `jcr_root`, a bundle embedded outside an `.../install` path, a custom
+  `TransportHandler` with no transport to plug into) already failed the gate at ERROR while the
+  catalogue, `--explain`, the SARIF rule metadata and the reference page all said WARNING. The
+  inert subtypes keep their WARNING — `UNREACHABLE_MODULE`, `LEGACY_REPLICATION_CONTENT`,
+  `REPLICATION_OSGI_CONFIG` — now as a declared narrowing in `RuleId` instead of a literal in the
+  evaluator, and `--explain`/`--list-rules --format json` list it (`subtypeSeverities`). The gate
+  outcome for a project is unchanged; a reader of the catalogue, and a consumer that maps
+  `defaultConfiguration`, now sees the level the run has always enforced.
+
 - **`--fail-on NONE` skips the severity gate, not the quality thresholds.** Report-only mode has
   always failed the run on a `--min-coverage`, `--max-duplication` or `--max-warnings` breach; the
   reference and getting-started pages now say so instead of "always exits 0", and a test pins the
@@ -126,6 +137,115 @@ All notable changes to this project are documented here. The format follows
   the landing page.
 
 ### Fixed
+
+- **AEM-PERF-004 reads the query as written, not as spelled.** The query text may now live in a
+  `static final` constant, a local `String` or a `+` concatenation of those (a request parameter still
+  records nothing, so no query is invented), and boundedness is a `LIMIT <n>` / `maxResults` clause
+  rather than the substring `limit` — `LIKE '%limit%'` and `[acme:RateLimit]` no longer exempt a query.
+  `Query.setLimit(n)` binds to the query object it is called on: a same-named `Query` in a sibling
+  branch, a limit applied on one path only, or the previous object behind a reassignment no longer
+  marks a different query bounded. A params map built by a helper method records no verdict instead of
+  "unbounded", which is what the rule already documented.
+
+- **AEM-PERF-003 tests for a path restriction, not for the word `where`.** `FROM [nt:base]` (and
+  `element(*, nt:base)`) is now reported unless the query carries `ISDESCENDANTNODE`, `ISCHILDNODE` or
+  a `/jcr:root` anchor — so the rule card's own before/after pair behaves as documented and an
+  unindexed predicate such as `LOWER([jcr:title]) LIKE …` no longer reads as a traversal guard. A
+  path-anchored XPath query that merely mentioned `nt:base` is no longer a false positive.
+
+- **AEM-PERF-001/002 require a close that every path reaches.** A close after an early `return`, after a
+  call chained on a call result (`rr.getResource(p).getName()`), inside a branch, or before a second
+  acquisition into the same variable is no longer accepted: the close must be an unconditional
+  statement of the acquisition's block or sit in the `finally` of a `try` covering it. A close that
+  follows an ordinary call that can throw a checked exception (`rr.commit(); rr.close();`) is still
+  accepted — proving that leaks needs exception-flow analysis the visitor does not have.
+
+- **A same-file cleanup helper counts as a close.** `finally { closeQuietly(resolver); }` and
+  `IOUtils.closeQuietly(resolver)` now release the resolver (and the session adapted from it) when the
+  helper is declared in the same compilation unit and closes the parameter it is handed. A helper in
+  another file or module, or one that does not close the argument, stays a finding.
+
+- **AEM-PERF-002 recognises a resolver owned through `finally`.** `Session session =
+  resolver.adaptTo(Session.class)` is clean when the factory-acquired resolver is closed in a `finally`
+  (directly or through the helper), not only when it is a try-with-resources resource — including the
+  `ResourceResolver resolver = null; … resolver = factory…;` shape. The suggested remedy no longer
+  tells the caller to log out a session the resolver still owns.
+- **A scalar rule entry in `.aem-analyser.yml` is described as one.** `AEM-SEC-001: ERROR` and a
+  misspelt property under a rule used to print `unexpected setting 'AEM-SEC-001' … Allowed top-level
+  keys are …`, pointing at the top of a file where nothing was wrong. The message now names the rule
+  and the accepted two-line form, or the unknown property and the rule that owns it; the hint no
+  longer recommends the single-line form the loader cannot parse.
+
+- **`--list-rules`/`--explain` explain an unreadable config the way an analysis run does.** They
+  used to print Jackson's class names, reference chain and `[Source: …]` fragment; both now use the
+  same one-sentence diagnostic as the analysis path.
+
+- **`-o out/aem.sarif` writes the SARIF report.** The extension of an `-o` file path now selects the
+  format (`sarif`, `json`, `xml`, `txt`/`log`, `html`/`htm`) and adds it to the run, as `--help`
+  promised; previously the path only relocated the HTML dashboard and `--no-html` wrote nothing.
+
+- **`--no-cache` and `--no-sonar` complete in every shell.** picocli's bash generator omits the
+  negated spelling of a `negatable` option, and zsh/fish were rendered from the same name list, so
+  all three scripts now include the negated names; a test asserts every name the parser accepts
+  appears in each script.
+
+- **`--list-rules`/`--explain` reject a bad `--format`.** An unknown name previously printed the
+  text table with exit 0, so `--format jsn` broke a CI step that expected JSON; it now exits 2 with
+  the canonical message, and a report-only format is rejected with the two shapes the meta commands
+  print.
+
+- **`--diagnose`, `--explain` and `--severity` accept SonarJava ids.** `java:S106:path:line` was
+  split at the first colon and looked up as rule `JAVA`; the selector now splits at the last two
+  colons, and one shared `RuleRegistry.lookup` resolves first-party and `java:S*` ids for the CLI and
+  MCP alike.
+
+- **`--timeout` is a budget for the whole analysis.** It only guarded the Java parse loop, so a run
+  could take 60× the budget, print `GATE PASSED` and exit 0. One deadline is fixed before the first
+  file is read and checked between phases and before every rule evaluator; expiry stops the run as
+  incomplete — exit 2 with a message naming the phase, never a gate verdict. A phase already running
+  is allowed to finish.
+
+- **`FILE_TOO_LARGE` reports the limit the user set.** A sub-MiB `--max-file-size` was divided by
+  1048576 and printed as `exceeds 0 MiB`; the diagnostic now says `exceeds 100 bytes` (and
+  `10485760 bytes (10 MiB)` for larger limits).
+- **AEM-SEC-002 is a VULNERABILITY, not a code smell.** The rule already carried `security` tags,
+  CWE-601/CWE-918 and SARIF `security-severity: 8.0`, but its `RuleType` fell through to
+  `CODE_SMELL`, so `--explain` and the Sonar generic-issue import filed an open redirect / SSRF as
+  a maintainability smell (MAJOR) while GitHub code scanning saw a critical security alert.
+  SonarQube counts only VULNERABILITY issues toward the Security Rating, so a team gating in Sonar
+  never moved when the rule fired. A rule with a SARIF security severity is now required to be
+  typed VULNERABILITY by `RuleSeverityConsistencyTest`.
+
+- **`--list-rules` no longer applies a retired id's severity to its replacement.** A project whose
+  `.aem-analyser.yml` still named AEM-QUAL-006 with a severity saw AEM-QUAL-004 listed as
+  `WARNING*` while `--explain` and the gate kept ERROR, because the catalogue resolved severity
+  through the alias the run deliberately does not. The severity column and the JSON `severity` now
+  read the exact id (enablement still resolves across the alias, as documented), and the JSON field
+  is always one of `ERROR`/`WARNING`/`INFO` with a separate `overridden` flag instead of a
+  `WARNING*` display marker.
+- **Every entry point reaches the same verdict on the same committed config.** `aem-analyser:check`
+  now reads the `gate:` block (so `failOn: NONE`, `maxWarnings`, `minCoverage`, `maxDuplication`,
+  `formats` and `output` apply in Maven as they already did in the CLI and the Gradle task — an
+  explicit `-Daem-analyser.*` still wins); `aemAnalyserCheck` applies `.aem-analyser-baseline.json`;
+  and the `mvn site` report applies the rule overrides and the baseline, so a muted rule no longer
+  appears on the published page. `scripts/run-entry-point-agreement.sh` proves the agreement, and the
+  controls where the config or baseline is removed, across the CLI, `mvn check` and
+  `gradle aemAnalyserCheck`.
+
+- **`install.sh` accepts a JDK 21 that prints a `Picked up JAVA_TOOL_OPTIONS` banner.** The version
+  was read from the first line of `java -version`, so a CI image or DevContainer exporting
+  `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS` failed with `[: : integer expression expected` and a message
+  blaming the JDK. It now parses the line carrying `version "` and reports an undeterminable runtime
+  properly.
+
+- **`install.sh --from` works on the published release layout.** The version is inferred from the
+  manifest's versioned core/plugin lines when the CLI asset is the stable `aem-analyser-cli.jar`
+  (v1.0.10), and a directory holding only that jar installs even when the manifest also lists
+  `aem-analyser-cli-<version>.jar` (1.0.11+). Both were documented as working and failed closed.
+
+- **The verify page and release notes check the jar they downloaded.** `sha256sum -c SHA256SUMS.txt`
+  reports the core and plugin jars as missing and exits 1 for a reader who fetched only the CLI; the
+  snippets now filter the manifest to the CLI line (`… | sha256sum -c -`).
 
 - **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
   A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown
@@ -195,6 +315,38 @@ All notable changes to this project are documented here. The format follows
   now refuses a jar whose version is not the published one (so a SNAPSHOT can never be stamped
   into the demo), strips the local checkout path, and gained `--check`, which CI runs on every push;
   the release job regenerates the demo from the jar it just built and commits it.
+
+- **Distinct findings in one file no longer collapse into one GitLab issue or one code-scanning
+  alert.** `Fingerprint.of()` stays line-free, because that is the baseline multiset identity, but
+  the JSON, SARIF and GitLab reports now publish `Fingerprint.exportedIdentities()`: the first
+  occurrence keeps the bare baseline value and the following ones get `base:2`, `base:3`… in report
+  order. Two `java:S1186` findings on different methods in one class now carry two fingerprints, and
+  the same finding carries the same value in all three formats.
+
+- **`--report-epoch` makes the console report reproducible too.** The default CONSOLE report ended
+  with a `Phases: … ms` line, so three runs over one tree with `SOURCE_DATE_EPOCH` set produced
+  three hashes while the JSON and SARIF files were byte-identical. A fixed report clock now omits
+  the per-phase timings from the report; `-v` still prints them on stderr, where the numbers belong.
+
+- **`--baseline-report` keeps an accepted finding's identity.** The INFO copy it adds to the
+  gate-visible list used to rewrite `subtype` to `SUPPRESSED_BY_BASELINE` and prefix the message
+  with `[baseline] `; both are hashed by `Fingerprint.of()`, so the JSON document published a
+  fingerprint that matched neither the baseline entry nor SARIF's `partialFingerprints` for the same
+  finding. The copy now keeps the real subtype and message, the JSON/SARIF/baseline values agree, and
+  the `[baseline]` marker is rendered by the console and text reports from the acceptance origin.
+
+- **The JSON document no longer publishes an empty text range.** A whole-line finding carried
+  `TextRegion(line, 1, line, 1)`; SARIF widened it to `1..2` and Sonar to `0..1` on their own, while
+  JSON copied the zero-width value and told a dashboard to highlight nothing. `TextRegion` now
+  normalises a same-line span to at least one character, so every format describes the same text.
+
+- **`-o out/aem.json` with two JSON formats is a usage error, not a silently lost report.** JSON,
+  SONAR and GITLAB all write `.json`, and the CLI matched the `-o` extension instead of the format,
+  so `-f JSON,SONAR -o out/aem.json` let the Sonar exporter replace the JSON report (20 bytes,
+  exit 0). Each `ReportFormat` now carries its canonical file name: a canonically named `-o` file goes
+  to that format and the others go to the parent directory, a sole format matching the extension
+  still gets the file, and a genuinely ambiguous path exits 2 naming the two formats and their
+  canonical names.
 
 ## [1.0.10] — 2026-11-16
 

@@ -215,17 +215,12 @@ public final class McpTools {
 
     private ObjectNode explainRule(JsonNode args) {
         String id = requiredText(args, "id");
-        RuleDescriptor rule = RuleRegistry.find(id).orElseGet(() -> {
-            // Embedded SonarJava findings carry ids like 'java:S106' that no AEM rule defines; the
-            // registry still knows how to describe them, and an agent asking about a finding it was
-            // given must not be told the id is unknown.
-            if (id.regionMatches(true, 0, "java:S", 0, 6)) {
-                return RuleRegistry.get(id);
-            }
-            throw new ToolException("Unknown rule '" + id
-                    + "'. Call list_rules to see the " + RuleRegistry.all().size()
-                    + " registered rule ids.");
-        });
+        // Embedded SonarJava findings carry ids like 'java:S106' that no AEM rule defines; the
+        // registry still knows how to describe them, and an agent asking about a finding it was
+        // given must not be told the id is unknown.
+        RuleDescriptor rule = RuleRegistry.lookup(id).orElseThrow(() -> new ToolException("Unknown rule '" + id
+                + "'. Call list_rules to see the " + RuleRegistry.all().size()
+                + " registered rule ids."));
         return ruleJson(rule, true);
     }
 

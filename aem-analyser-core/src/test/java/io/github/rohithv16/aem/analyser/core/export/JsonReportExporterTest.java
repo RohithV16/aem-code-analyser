@@ -83,6 +83,26 @@ class JsonReportExporterTest {
         assertFalse(entry.at("/rule/helpUri").asText().isBlank());
     }
 
+    /**
+     * Issue #134: a whole-line finding (AEM-QUAL-004 reports {@code TextRegion(line, 1, line, 1)})
+     * was published as an empty 1..1 span, while SARIF widened it to 1..2 and Sonar to 0..1.
+     */
+    @Test
+    void wholeLineRegionIsNotPublishedAsAnEmptySpan() throws Exception {
+        Violation wholeLine = new Violation(RuleId.AEM_QUAL_004.id(), Severity.ERROR, "SESSION_IN_FIELD",
+                "Session bound to a component field", "core/Cards.java",
+                new TextRegion(10, 1, 10, 1), null, null, List.of());
+        AnalysisReport report = new AnalysisReport(Path.of("/mock"), Map.of(), List.of(wholeLine), 1);
+
+        JsonNode entry = mapper.readTree(export(report)).at("/violations/0");
+
+        assertEquals(10, entry.get("startLine").asInt());
+        assertEquals(1, entry.get("startColumn").asInt());
+        assertEquals(10, entry.get("endLine").asInt());
+        assertEquals(2, entry.get("endColumn").asInt(),
+                "the JSON range must describe the same one-character span SARIF/Sonar report");
+    }
+
     @Test
     void emptyReportIsWellFormed() throws Exception {
         AnalysisReport report = new AnalysisReport(Path.of("/mock"), Map.of(), List.of(), 0);

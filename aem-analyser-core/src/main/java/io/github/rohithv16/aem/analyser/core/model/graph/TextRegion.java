@@ -2,6 +2,11 @@ package io.github.rohithv16.aem.analyser.core.model.graph;
 
 /**
  * A rectangular source text region with 1-based coordinates.
+ *
+ * <p>A region on a single line always spans at least one character ({@code endColumn > startColumn}):
+ * every exporter maps these coordinates into a consumer format that treats an empty range as
+ * "nothing to highlight", and the JSON document used to publish one while SARIF and Sonar widened it
+ * on their own.
  */
 public record TextRegion(int startLine, int startColumn, int endLine, int endColumn) {
 
@@ -24,7 +29,13 @@ public record TextRegion(int startLine, int startColumn, int endLine, int endCol
         if (endLine < startLine) {
             endLine = startLine;
         }
-        if (endColumn < startColumn) {
+        // A region on one line always covers at least one character. Rules that report a whole line
+        // built TextRegion(line, 1, line, 1), which SARIF and Sonar silently widened while the JSON
+        // document published an empty startColumn == endColumn span (#134). Normalising here makes
+        // every exporter describe the same non-empty range by construction.
+        if (endLine == startLine && endColumn <= startColumn) {
+            endColumn = startColumn + 1;
+        } else if (endColumn < startColumn) {
             endColumn = startColumn;
         }
     }

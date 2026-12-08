@@ -5,6 +5,8 @@ import io.github.rohithv16.aem.analyser.core.config.AnalyserConfigLoader;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -74,11 +76,28 @@ final class FailureMessage {
             return "Configuration file not found: " + name + ". Create it, or drop --config to use "
                     + AnalyserConfigLoader.DEFAULT_FILE + " when present.";
         }
-        String field = fieldOf(failure);
+        List<String> chain = referenceChain(failure);
+        String unknown = unknownField(failure);
+        // Everything below 'rules' is a rule id and its settings: a message about "top-level keys"
+        // sends the reader to the wrong part of the file (#107).
+        if (!chain.isEmpty() && "rules".equals(chain.get(0)) && chain.size() >= 2) {
+            String ruleId = chain.get(1);
+            if (unknown != null && !unknown.isBlank()) {
+                return "Could not read configuration " + name + ": unknown setting '" + unknown
+                        + "' for rule " + ruleId + ". A rule accepts 'enabled' and 'severity'"
+                        + " (e.g. '" + ruleId + ":' then indented 'severity: ERROR' or 'enabled: false').";
+            }
+            return "Could not read configuration " + name + ": rule " + ruleId
+                    + " must be a mapping, not a single value. Write '" + ruleId + ":' and set"
+                    + " 'enabled' and/or 'severity' on the next line (e.g. '" + ruleId + ":' then"
+                    + " indented 'severity: ERROR'), not '" + ruleId + ": ERROR'.";
+        }
+        String field = unknown != null ? unknown : lastField(chain);
         if ("rules".equals(field)) {
             return "Could not read configuration " + name
-                    + ": 'rules' must be a mapping of rule id to severity, not a single value."
-                    + " Write one rule per line under 'rules:', e.g. '  AEM-DEAD-001: OFF'.";
+                    + ": 'rules' must be a mapping of rule id to settings, not a single value."
+                    + " Write one rule per block under 'rules:', e.g. '  AEM-DEAD-001:' then"
+                    + " '    severity: WARNING'.";
         }
         if (field != null && !field.isBlank()) {
             return "Could not read configuration " + name + ": unexpected setting '" + field
@@ -146,7 +165,36 @@ final class FailureMessage {
 
     /** The Jackson field the failure refers to, walking the cause chain; {@code null} when none. */
     private static String fieldOf(Throwable failure) {
-        String last = null;
+        String unknown = unknownField(failure);
+        return unknown != null ? unknown : lastField(referenceChain(failure));
+    }
+
+    /** The last element of Jackson's reference chain, e.g. the nested property or rule id. */
+    private static String lastField(List<String> chain) {
+        return chain.isEmpty() ? null : chain.get(chain.size() - 1);
+    }
+
+    /** Jackson's reference chain in order, e.g. {@code [rules, AEM-SEC-001, enabledd]}. */
+    private static List<String> referenceChain(Throwable failure) {
+        List<String> fields = new ArrayList<>();
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            String message = current.getMessage();
+            if (message == null || message.isBlank()) {
+                continue;
+            }
+            Matcher reference = REFERENCE_FIELD.matcher(message);
+            while (reference.find()) {
+                fields.add(reference.group(1));
+            }
+            if (!fields.isEmpty()) {
+                return fields;
+            }
+        }
+        return fields;
+    }
+
+    /** The unknown property Jackson names, walking the cause chain; {@code null} when none. */
+    private static String unknownField(Throwable failure) {
         for (Throwable current = failure; current != null; current = current.getCause()) {
             String message = current.getMessage();
             if (message == null || message.isBlank()) {
@@ -156,12 +204,8 @@ final class FailureMessage {
             if (unknown.find()) {
                 return unknown.group(1);
             }
-            Matcher reference = REFERENCE_FIELD.matcher(message);
-            while (reference.find()) {
-                last = reference.group(1);
-            }
         }
-        return last;
+        return null;
     }
 
     /** A parse problem in plain words, without Jackson's token/source jargon. */

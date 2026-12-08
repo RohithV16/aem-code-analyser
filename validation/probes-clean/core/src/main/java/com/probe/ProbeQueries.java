@@ -45,3 +45,28 @@ class QueryLimitsProbe implements Runnable {
         queryBuilder.createQuery(PredicateGroup.create(params), session).getResult();
     }
 }
+
+/**
+ * Clean twin of the constant-query and word-limit probes: the same statement shapes that really are
+ * bounded — a LIMIT clause in a folded constant, and a value that mentions the word limit next to a
+ * real LIMIT.
+ */
+@Component(service = Runnable.class)
+class BoundedConstantQueryProbe implements Runnable {
+
+    private static final String PAGE_QUERY = "SELECT * FROM [cq:Page] AS p"
+            + " WHERE ISDESCENDANTNODE(p, '/content/probe') LIMIT 20";
+
+    public void run() {
+    }
+
+    void constantWithLimit(QueryManager queryManager) throws Exception {
+        queryManager.createQuery(PAGE_QUERY, Query.JCR_SQL2);
+    }
+
+    void wordLimitAndRealLimit(QueryManager queryManager) throws Exception {
+        queryManager.createQuery("SELECT * FROM [cq:Page] AS p"
+                + " WHERE ISDESCENDANTNODE(p, '/content/probe')"
+                + " AND [dc:description] LIKE '%limit%' LIMIT 10", Query.JCR_SQL2);
+    }
+}

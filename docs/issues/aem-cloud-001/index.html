@@ -21,6 +21,7 @@ rule_tags: "aem-cloud"
 
     <article class="rule-card rule-card--page" id="aem-cloud-001" data-family="CLOUD">
         <p class="rule-card__summary">Plaintext secret or password found in OSGi configuration file.</p>
+        <p class="muted">Published at ERROR; <code>HARDCODED_CLOUD_SECRET_LOCAL_ONLY</code> is WARNING.</p>
         <h2>Why it matters</h2>
         <p>A plaintext secret in a content package is readable by anyone with repository access, ends up in every environment&#39;s backup, and cannot be rotated without a code change. AEM as a Cloud Service refuses to start a service with a secret that was not supplied through a secret variable.</p>
         <h2>How to fix it</h2>

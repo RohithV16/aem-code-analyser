@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class BaselineFilterTest {
 
@@ -105,7 +106,16 @@ class BaselineFilterTest {
         AnalysisReport filtered = BaselineFilter.filter(report(root, current), baseline, true);
 
         assertEquals(3, filtered.violations().size(), "2 new findings + 1 retained baseline finding");
-        assertEquals(1, filtered.violations().stream()
-                .filter(v -> "SUPPRESSED_BY_BASELINE".equals(v.subtype())).count());
+        Violation retained = filtered.violations().stream()
+                .filter(Violation::isAccepted).findFirst().orElseThrow();
+        assertEquals(Severity.INFO, retained.severity(),
+                "the renderer-facing copy stays at INFO");
+        assertEquals(AcceptanceOrigin.BASELINE, retained.acceptance());
+        assertEquals("ORPHANED_CONFIGURATION", retained.subtype(),
+                "a synthetic subtype would change the fingerprint (#126)");
+        assertFalse(retained.message().startsWith("[baseline]"),
+                "a prefixed message would change the fingerprint (#126)");
+        assertEquals(Fingerprint.of(current.get(0)), Fingerprint.of(retained),
+                "the retained copy must keep the identity the baseline entry uses");
     }
 }

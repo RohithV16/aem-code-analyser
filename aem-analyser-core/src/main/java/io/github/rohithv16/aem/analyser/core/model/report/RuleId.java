@@ -1,7 +1,17 @@
 package io.github.rohithv16.aem.analyser.core.model.report;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
 /**
  * Catalogue of rule identifiers with their canonical definitions.
+ *
+ * <p>The severity of a rule is declared here once. A rule that deliberately reports one subtype at a
+ * different level (an inert replication agent is a WARNING while a transport handler that can never
+ * run is an ERROR) declares that narrowing in {@link #subtypeSeverities()} instead of writing the
+ * literal into its evaluator: {@code --list-rules}, {@code --explain}, the SARIF rule catalogue, the
+ * Sonar type and the generated reference page all read the same declaration.
  */
 public enum RuleId {
     AEM_DEAD_001("AEM-DEAD-001", "OrphanedOsgiConfiguration",
@@ -66,7 +76,10 @@ public enum RuleId {
             Severity.WARNING),
     AEM_CLOUD_001("AEM-CLOUD-001", "HardcodedCloudSecret",
             "Plaintext secret or password found in OSGi configuration file.",
-            Severity.ERROR),
+            Severity.ERROR,
+            // A config under config.local is a local-SDK-only runmode Cloud Manager never deploys,
+            // so the same defect there cannot leak a production secret.
+            Map.of("HARDCODED_CLOUD_SECRET_LOCAL_ONLY", Severity.WARNING)),
     AEM_CLOUD_002("AEM-CLOUD-002", "DeprecatedJspUsage",
             "Legacy JSP file found in repository; AEMaaCS requires HTL.",
             Severity.WARNING),
@@ -78,7 +91,10 @@ public enum RuleId {
             Severity.ERROR),
     AEM_CLOUD_003("AEM-CLOUD-003", "UnmappedSubserviceUser",
             "Java call to getServiceResourceResolver() has no matching ServiceUserMapperImpl.amended mapping or system user definition.",
-            Severity.ERROR),
+            Severity.ERROR,
+            // A mapping exists but the service user it names is not declared anywhere; the resolver
+            // cannot be obtained, but the defect is a missing declaration, not an unmapped call.
+            Map.of("UNRESOLVED_SERVICE_USER", Severity.WARNING)),
     AEM_CLOUD_004("AEM-CLOUD-004", "DeprecatedAemApiUsage",
             "Java source imports or uses an API deprecated in AEM as a Cloud Service (AMSCORE-553).",
             Severity.WARNING),
@@ -96,10 +112,19 @@ public enum RuleId {
             Severity.ERROR),
     AEM_CLOUD_009("AEM-CLOUD-009", "UnreachableDeployableModule",
             "A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install.",
-            Severity.WARNING),
+            Severity.ERROR,
+            // A container with its own jcr_root or a bundle embedded outside /install is never
+            // deployed: the code is dead on arrival. A deployable module that is merely absent from
+            // the container is content that does not ship yet, which is a warning.
+            Map.of("UNREACHABLE_MODULE", Severity.WARNING)),
     AEM_CLOUD_010("AEM-CLOUD-010", "LegacyReplicationConfiguration",
             "Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour.",
-            Severity.WARNING),
+            Severity.ERROR,
+            // A transport handler is code with nothing to plug into, so it cannot run at all.
+            // Replication agent content and OSGi configuration are inert: they configure nothing
+            // and are reported so the package can be cleaned up.
+            Map.of("LEGACY_REPLICATION_CONTENT", Severity.WARNING,
+                    "REPLICATION_OSGI_CONFIG", Severity.WARNING)),
     AEM_QUAL_006("AEM-QUAL-006", "ResolverStoredInComponentField",
             "OSGi component stores a request-scoped ResourceResolver or JCR Session in an instance field.",
             Severity.WARNING, RuleStatus.RETIRED, "1.0.0", "AEM-QUAL-004"),
@@ -129,7 +154,9 @@ public enum RuleId {
             Severity.WARNING),
     AEM_DEAD_006("AEM-DEAD-006", "MissingTranslationKey",
             "Translation key used by a template or model has no entry in the baseline (en) dictionary.",
-            Severity.WARNING),
+            Severity.WARNING,
+            // Not a missing key: no baseline dictionary exists at all, so the check could not run.
+            Map.of("MISSING_BASELINE_DICTIONARY", Severity.INFO)),
     AEM_QUAL_007("AEM-QUAL-007", "UnregistrableSlingModel",
             "Sling Model injects a request-only type or @RequestAttribute without declaring a request adaptable.",
             Severity.WARNING);
@@ -138,16 +165,37 @@ public enum RuleId {
     private final String name;
     private final String shortDescription;
     private final Severity defaultLevel;
+    private final Map<String, Severity> subtypeSeverities;
     private final RuleStatus status;
     private final String since;
     private final String replacedById;
 
     RuleId(String id, String name, String shortDescription, Severity defaultLevel) {
-        this(id, name, shortDescription, defaultLevel, RuleStatus.ACTIVE, introducedIn(id), null);
+        this(id, name, shortDescription, defaultLevel, Map.of(), RuleStatus.ACTIVE, introducedIn(id), null);
+    }
+
+    /**
+     * A rule whose subtypes do not all report at the rule's own level. Every narrowing is a
+     * declaration in the catalogue, never a literal in the evaluator, so a published level and an
+     * emitted level cannot drift apart.
+     *
+     * @param subtypeSeverities subtype name to the severity that subtype reports instead of
+     *                          {@code defaultLevel}; must differ from the default level
+     */
+    RuleId(String id, String name, String shortDescription, Severity defaultLevel,
+           Map<String, Severity> subtypeSeverities) {
+        this(id, name, shortDescription, defaultLevel, subtypeSeverities, RuleStatus.ACTIVE,
+                introducedIn(id), null);
     }
 
     RuleId(String id, String name, String shortDescription, Severity defaultLevel,
            RuleStatus status, String since, String replacedById) {
+        this(id, name, shortDescription, defaultLevel, Map.of(), status, since, replacedById);
+    }
+
+    RuleId(String id, String name, String shortDescription, Severity defaultLevel,
+           Map<String, Severity> subtypeSeverities, RuleStatus status, String since,
+           String replacedById) {
         this.id = id;
         this.name = name;
         this.shortDescription = shortDescription;
@@ -155,6 +203,23 @@ public enum RuleId {
         this.status = status;
         this.since = since;
         this.replacedById = replacedById;
+        Map<String, Severity> declared = new LinkedHashMap<>();
+        if (subtypeSeverities != null) {
+            for (Map.Entry<String, Severity> entry : subtypeSeverities.entrySet()) {
+                String subtype = entry.getKey();
+                if (subtype == null || subtype.isBlank() || !subtype.equals(subtype.toUpperCase(java.util.Locale.ROOT))) {
+                    throw new IllegalArgumentException(id + ": subtype must be an upper-case name: " + subtype);
+                }
+                if (entry.getValue() == null || entry.getValue() == defaultLevel) {
+                    // A declaration that restates the default is dead weight and hides which
+                    // severities are genuinely narrowed.
+                    throw new IllegalArgumentException(
+                            id + ": subtype " + subtype + " must declare a severity other than " + defaultLevel);
+                }
+                declared.put(subtype, entry.getValue());
+            }
+        }
+        this.subtypeSeverities = java.util.Collections.unmodifiableMap(declared);
     }
 
     /**
@@ -182,6 +247,37 @@ public enum RuleId {
 
     public Severity defaultLevel() {
         return defaultLevel;
+    }
+
+    /**
+     * @return the severity {@code subtype} reports: the declared narrowing for that subtype, or the
+     *         rule's own level. Evaluators must call this instead of naming a severity literal, and
+     *         {@code RuleSeverityConsistencyTest} fails when an emitted severity is not declared.
+     */
+    public Severity severityFor(String subtype) {
+        if (subtype == null) {
+            return defaultLevel;
+        }
+        return subtypeSeverities.getOrDefault(subtype, defaultLevel);
+    }
+
+    /**
+     * @return the subtypes that report at a level other than {@link #defaultLevel()}, in declaration
+     *         order; empty for a rule where every finding uses the rule's own level
+     */
+    public Map<String, Severity> subtypeSeverities() {
+        return subtypeSeverities;
+    }
+
+    /**
+     * @return every severity this rule can emit, the rule's own level included. The published
+     *         severity of the rule is {@link #defaultLevel()}; a finding may only use a level from
+     *         this set.
+     */
+    public Set<Severity> declaredSeverities() {
+        Set<Severity> severities = java.util.EnumSet.of(defaultLevel);
+        severities.addAll(subtypeSeverities.values());
+        return java.util.Collections.unmodifiableSet(severities);
     }
 
     /** Lifecycle state: active, deprecated or retired. */

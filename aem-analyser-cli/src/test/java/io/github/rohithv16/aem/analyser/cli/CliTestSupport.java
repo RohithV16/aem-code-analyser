@@ -127,6 +127,28 @@ final class CliTestSupport {
                         + "}\n");
     }
 
+    /** A two-module project whose only finding is SonarJava's java:S106 (System.out.println). */
+    static void writeSystemOutProject(Path project) throws java.io.IOException {
+        Files.writeString(project.resolve("pom.xml"),
+                "<project><modelVersion>4.0.0</modelVersion><groupId>com.acme</groupId>"
+                        + "<artifactId>fixture</artifactId><version>1.0.0</version>"
+                        + "<packaging>pom</packaging><modules><module>core</module></modules></project>");
+        Path core = Files.createDirectories(project.resolve("core"));
+        Files.writeString(core.resolve("pom.xml"),
+                "<project><modelVersion>4.0.0</modelVersion>"
+                        + "<parent><groupId>com.acme</groupId><artifactId>fixture</artifactId>"
+                        + "<version>1.0.0</version></parent>"
+                        + "<artifactId>fixture.core</artifactId><packaging>bundle</packaging></project>");
+        Path sources = Files.createDirectories(core.resolve("src/main/java/com/acme"));
+        Files.writeString(sources.resolve("Foo.java"),
+                "package com.acme;\n"
+                        + "public class Foo {\n"
+                        + "    public void run() {\n"
+                        + "        System.out.println(\"hello\");\n"
+                        + "    }\n"
+                        + "}\n");
+    }
+
     static AnalysisReport reportWith(Violation... violations) {
         return new AnalysisReport(Path.of("/tmp/project"), Map.of(), List.of(violations), 1);
     }

@@ -36,13 +36,22 @@ public class ReportMojo extends AbstractAnalyserMojo {
             return;
         }
         Path root = resolveRoot();
+        io.github.rohithv16.aem.analyser.core.api.AnalysisContext context;
+        try {
+            context = buildContext(root);
+        } catch (RuntimeException e) {
+            throw new MojoExecutionException("AEM Code Analyser failed: " + e.getMessage(), e);
+        }
+        // Issue #110: `gate.formats` / `gate.output` are the file's defaults for the CLI; honour them
+        // here too so a committed config produces the same artefacts through Maven.
+        applyConfigGate(root);
         List<ReportFormat> reportFormats = resolvedFormats();
         getLog().info("AEM Code Analyser: generating reports for " + root);
 
         AnalysisReport report;
         try {
             AemCodeAnalyser analyser = new DefaultAemCodeAnalyser();
-            report = analyser.analyze(buildContext(root));
+            report = analyser.analyze(context);
         } catch (Exception e) {
             throw new MojoExecutionException("AEM Code Analyser failed: " + e.getMessage(), e);
         }

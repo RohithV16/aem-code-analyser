@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.analyser.core.rules.metadata;
 
 import io.github.rohithv16.aem.analyser.core.model.report.RuleId;
+import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -391,6 +392,22 @@ public final class RuleDocsGenerator {
                                        String headingTag) {
         html.append("        <p class=\"rule-card__summary\">").append(escape(normalise(rule.shortDescription())))
                 .append("</p>\n");
+
+        if (!rule.subtypeSeverities().isEmpty()) {
+            // The page publishes one severity per rule, but a few rules narrow a subtype (inert
+            // replication content is a warning while an unrunnable transport is an error). Naming
+            // the narrowing here keeps the page honest without a second copy of the level list.
+            StringBuilder narrowed = new StringBuilder();
+            for (Map.Entry<String, Severity> entry : rule.subtypeSeverities().entrySet()) {
+                if (!narrowed.isEmpty()) {
+                    narrowed.append(", ");
+                }
+                narrowed.append("<code>").append(escape(entry.getKey())).append("</code> is ")
+                        .append(entry.getValue());
+            }
+            html.append("        <p class=\"muted\">Published at ").append(rule.defaultSeverity())
+                    .append("; ").append(narrowed).append(".</p>\n");
+        }
 
         if (fix.why() != null && !fix.why().isBlank()) {
             html.append("        <").append(headingTag).append(">Why it matters</").append(headingTag)

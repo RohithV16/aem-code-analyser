@@ -39,6 +39,10 @@ class RuleRegistryTest {
     void securityRulesCarryCweMetadata() {
         assertEquals("CWE-79", RuleRegistry.forRule(RuleId.AEM_SEC_001).cwe());
         assertEquals(RuleType.VULNERABILITY, RuleRegistry.forRule(RuleId.AEM_SEC_001).type());
+        // #133: both security rules publish a SARIF security-severity, so both must be typed as a
+        // vulnerability — SonarQube only counts VULNERABILITY issues toward the Security Rating.
+        assertEquals("CWE-601, CWE-918", RuleRegistry.forRule(RuleId.AEM_SEC_002).cwe());
+        assertEquals(RuleType.VULNERABILITY, RuleRegistry.forRule(RuleId.AEM_SEC_002).type());
     }
 
     /**

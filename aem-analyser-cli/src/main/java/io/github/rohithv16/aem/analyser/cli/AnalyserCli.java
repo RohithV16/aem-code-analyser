@@ -23,7 +23,6 @@ import io.github.rohithv16.aem.analyser.core.model.report.GateVerdict;
 import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
 import io.github.rohithv16.aem.analyser.core.rules.RuleCatalog;
-import picocli.AutoComplete;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -100,7 +99,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     private Long maxFileSizeBytes;
 
     @Option(names = {"--timeout"},
-            description = "Overall analysis timeout in seconds (0 or omitted = no timeout).")
+            description = "Wall-clock budget for the whole analysis in seconds (0 or omitted = no timeout). "
+                    + "Checked between phases and rule evaluators; a run that exceeds it stops as incomplete "
+                    + "(exit 2, no gate verdict) instead of reporting a partial scan as a result.")
     private Long timeoutSeconds;
 
     @Option(names = {"--profile"}, split = ",",
@@ -121,7 +122,8 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
 
     @Option(names = {"--report-epoch"}, paramLabel = "UNIX_SECONDS",
             description = "Fixed report timestamp in Unix seconds (also read from SOURCE_DATE_EPOCH). "
-                    + "Reports then omit the wall-clock duration, so the same tree produces identical bytes.")
+                    + "Reports then omit every wall-clock number (duration and per-phase timings), so the same "
+                    + "tree produces identical bytes.")
     private String reportEpochOption;
 
     @Option(names = {"-v", "--verbose"},
@@ -555,14 +557,22 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         if (!listRules && (explainRule == null || explainRule.isBlank())) {
             return OptionalInt.empty();
         }
+        OptionalInt formatProblem = validateMetaFormats();
+        if (formatProblem.isPresent()) {
+            return formatProblem;
+        }
         // Introspection must describe the run the user is about to make: the same config file, the
         // same --severity layer. Reading only the registry defaults made the catalogue disagree with
         // the report it explains.
         EffectiveConfig effective;
+        Path root = resolveProjectRoot();
         try {
-            effective = loadConfig(resolveProjectRoot());
+            effective = loadConfig(root);
         } catch (IOException e) {
-            error("Could not read configuration: " + e.getMessage());
+            // The same sentence an analysis run prints: introspection must not leak Jackson's
+            // reference chain just because it reads the config through a different command (#108).
+            error(FailureMessage.configuration(configurationPath(root), e));
+            debugTrace(e);
             return OptionalInt.of(2);
         } catch (IllegalArgumentException e) {
             error(e.getMessage());
@@ -575,6 +585,33 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     /**
+     * The meta commands print the text catalogue or JSON; any other {@code --format} value is a
+     * usage error, exactly as it is on an analysis run. Silently printing the text table for a typo
+     * (or for a report format the command never writes) made a CI step piping JSON fail on a run that
+     * reported success (#120).
+     */
+    private OptionalInt validateMetaFormats() {
+        for (String format : formats) {
+            String candidate = format == null ? "" : format.strip().toUpperCase(Locale.ROOT);
+            ReportFormat parsed;
+            try {
+                parsed = ReportFormat.valueOf(candidate);
+            } catch (IllegalArgumentException unknown) {
+                error("Unknown report format '" + format + "'. Supported formats: "
+                        + SUPPORTED_FORMATS + ".");
+                return OptionalInt.of(EXIT_USAGE);
+            }
+            if (parsed != ReportFormat.CONSOLE && parsed != ReportFormat.TEXT
+                    && parsed != ReportFormat.JSON) {
+                error("The meta commands print the text catalogue or JSON; '" + parsed
+                        + "' is a report format. Drop --format or use --format JSON.");
+                return OptionalInt.of(EXIT_USAGE);
+            }
+        }
+        return OptionalInt.empty();
+    }
+
+    /**
      * Prints a completion script for one shell. The flag surface is the product here: a reader who
      * has to run {@code --help} to spell {@code --baseline-report} will not use the flag at all.
      */
@@ -582,7 +619,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         String requested = shell == null ? "" : shell.strip();
         CommandLine model = createCommandLine();
         String script = switch (requested.toLowerCase(Locale.ROOT)) {
-            case "bash" -> AutoComplete.bash(model.getCommandName(), model);
+            case "bash" -> ShellCompletion.bash(model);
             case "zsh" -> ShellCompletion.zsh(model.getCommandSpec());
             case "fish" -> ShellCompletion.fish(model.getCommandSpec());
             default -> null;
@@ -667,7 +704,11 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         // The committed gate is a default layer: it must be resolved before the flags are validated
         // or the formats chosen, so a run with no flags behaves exactly like the pipeline's.
         applyConfigGate(config.gate(), effective.source());
+        applyOutputExtensionFormat();
         List<ReportFormat> reportFormats = parseFormats();
+        // One -o file cannot carry two formats that share its extension: fail as a usage error before
+        // the scan rather than after it, when the second report would have replaced the first (#135).
+        resolveReports(reportFormats);
         // Validated before the scan: an unknown --group-by is a usage error, not a post-analysis one.
         ConsoleGroupBy consoleGroupBy = consoleGroupBy();
         java.time.Clock reportClock = reportClock();
@@ -700,6 +741,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         printQualityGate(report);
         GateVerdict verdict = evaluateGate(report);
         export(report.withGateVerdict(verdict), reportFormats, history, consoleGroupBy, reportClock);
+        printPhaseTimings(report);
         printDiagnostics(report);
         return verdict.exitCode();
     }
@@ -771,7 +813,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             }
             String rawId = spec.substring(0, equals).strip();
             String rawSeverity = spec.substring(equals + 1).strip().toUpperCase(Locale.ROOT);
-            String ruleId = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(rawId)
+            String ruleId = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.lookup(rawId)
                     .map(io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor::id)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown rule '" + rawId
                             + "' in --severity. Run --list-rules to see the rule ids."));
@@ -955,8 +997,10 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
      */
     private int writeDiagnoseBundle(Path root, EffectiveConfig effective, AnalysisReport report) {
         DiagnoseTarget selector = DiagnoseTarget.parse(diagnoseTarget).relativeTo(root);
+        // lookup() knows the embedded SonarJava ids too: a finding is addressed by the id the report
+        // printed ('java:S106'), not only by the first-party AEM ids (#128).
         var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry
-                .find(selector.ruleId());
+                .lookup(selector.ruleId());
         if (descriptor.isEmpty()) {
             error("Unknown rule '" + selector.ruleId() + "' in --diagnose. Run --list-rules to see the ids.");
             return EXIT_USAGE;
@@ -1038,6 +1082,21 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         }
     }
 
+    /**
+     * Per-phase wall-clock durations, on the diagnostic channel only. They are a property of this
+     * machine and this run, so they must never enter a report: a fixed {@code --report-epoch} has to
+     * yield identical bytes, and {@code -v} is where the numbers belong (#118).
+     */
+    private void printPhaseTimings(AnalysisReport report) {
+        if (!verbose || report.phaseMillis().isEmpty()) {
+            return;
+        }
+        StringBuilder line = new StringBuilder("[INFO] Phase timings:");
+        report.phaseMillis().forEach((phase, millis) ->
+                line.append(' ').append(phase).append(' ').append(millis).append(" ms \u00b7"));
+        progress(line.substring(0, line.length() - 2));
+    }
+
     private void printDiagnostics(AnalysisReport report) {
         if (!verbose || report.diagnostics().isEmpty()) {
             return;
@@ -1114,8 +1173,13 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", rule.id());
             row.put("name", rule.name());
-            row.put("severity", severityCell(rule, effective));
+            // Machine-readable: the effective level as one of ERROR/WARNING/INFO, never the text
+            // table's marker ("WARNING*") and never a lifecycle state ("RETIRED"/"DISABLED").
+            // A consumer mapping severity by string must not fall through a default (#129).
+            row.put("severity", effectiveSeverity(rule, effective).name());
+            row.put("overridden", effectiveSeverity(rule, effective) != rule.defaultSeverity());
             row.put("defaultSeverity", rule.defaultSeverity().name());
+            row.put("subtypeSeverities", new LinkedHashMap<>(rule.subtypeSeverities()));
             row.put("effortMinutes", rule.effortMinutes());
             row.put("tags", rule.tags());
             row.put("helpUri", rule.helpUri());
@@ -1150,22 +1214,40 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         return 0;
     }
 
-    /** The severity column of one {@code --list-rules} line, reflecting disablement and overrides. */
+    /**
+     * The level the run will actually report for {@code rule}: a config entry naming this exact id,
+     * otherwise the catalogued level.
+     *
+     * <p>Exact id only, the same way {@code AnalyserConfig.withSeverityOverride} applies a config
+     * entry. Resolving severity through a retired alias made {@code --list-rules} advertise a
+     * downgrade the gate never honoured: {@code severity: WARNING} written for the retired
+     * AEM-QUAL-006 rendered the live AEM-QUAL-004 as {@code WARNING*} while the run still failed at
+     * ERROR (#129). Enablement still resolves across the alias — that is what the alias is for.
+     */
+    private static Severity effectiveSeverity(
+            io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor rule,
+            EffectiveConfig effective) {
+        AnalyserConfig.RuleOverride override = effective.config().rules().get(rule.id());
+        return override != null && override.severity() != null
+                ? override.severity() : rule.defaultSeverity();
+    }
+
+    /**
+     * The severity column of one {@code --list-rules} line: the effective level, marked with
+     * {@code *} when it differs from the catalogue, plus the two lifecycle states a rule can be in.
+     */
     private static String severityCell(
             io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor rule,
             EffectiveConfig effective) {
         if (RuleCatalog.isRetired(rule.id())) {
             return "RETIRED";
         }
-        AnalyserConfig.RuleOverride override = effective.config().overrideFor(rule.id());
-        if (override != null && override.disabled()) {
+        AnalyserConfig.RuleOverride enablement = effective.config().overrideFor(rule.id());
+        if (enablement != null && enablement.disabled()) {
             return "DISABLED";
         }
-        if (override != null && override.severity() != null
-                && override.severity() != rule.defaultSeverity()) {
-            return override.severity().name() + "*";
-        }
-        return rule.defaultSeverity().name();
+        Severity severity = effectiveSeverity(rule, effective);
+        return severity == rule.defaultSeverity() ? severity.name() : severity.name() + "*";
     }
 
     /** Why a rule reads differently from its default: disabled, overridden, or retired. */
@@ -1200,7 +1282,7 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     int printExplain(PrintWriter out, String ruleId, EffectiveConfig effective) {
-        var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.find(ruleId);
+        var descriptor = io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry.lookup(ruleId);
         if (descriptor.isEmpty()) {
             // Diagnostics belong on stderr: with `-f JSON > report.json` an [ERROR] line on stdout
             // would make the report unparseable. Exit 2 is unchanged.
@@ -1241,6 +1323,18 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
                                     + "; default " + rule.defaultSeverity() + ")"));
         }
         out.println("  Type:         " + rule.type());
+        if (!rule.subtypeSeverities().isEmpty()) {
+            // The page and the catalogue publish the rule's own level; a subtype the rule reports
+            // differently is part of the same declaration, so explain names it here too.
+            StringBuilder narrowed = new StringBuilder();
+            for (Map.Entry<String, Severity> entry : rule.subtypeSeverities().entrySet()) {
+                if (!narrowed.isEmpty()) {
+                    narrowed.append(", ");
+                }
+                narrowed.append(entry.getKey()).append('=').append(entry.getValue());
+            }
+            out.println("  By subtype:   " + narrowed);
+        }
         out.println("  Effort:       " + rule.effortMinutes() + " minutes");
         out.println("  Tags:         " + String.join(", ", rule.tags()));
         if (rule.cwe() != null) {
@@ -1556,31 +1650,122 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     /**
+     * Every file format this run writes, in request order, plus the dashboard when it is enabled
+     * implicitly. Formats are unique: a repeated {@code -f JSON,JSON} writes one document.
+     */
+    private List<ReportFormat> plannedFileFormats(List<ReportFormat> reportFormats) {
+        List<ReportFormat> formats = new ArrayList<>();
+        for (ReportFormat format : reportFormats) {
+            if (format != ReportFormat.CONSOLE && !formats.contains(format)) {
+                formats.add(format);
+            }
+        }
+        // --html <path> wins over the default location; otherwise the dashboard is generated on
+        // every run unless explicitly disabled.
+        if (!noHtml && !formats.contains(ReportFormat.HTML)) {
+            formats.add(ReportFormat.HTML);
+        }
+        return formats;
+    }
+
+    /**
      * Resolves every report file before anything is rendered, so the console triage block can name
      * the files this run writes instead of leaving them to lines after the findings.
      */
     private List<ReportPlan> planReports(List<ReportFormat> reportFormats) throws IOException {
         List<ReportPlan> plans = new ArrayList<>();
-        for (ReportFormat reportFormat : reportFormats) {
-            plans.add(new ReportPlan(reportFormat, switch (reportFormat) {
-                case CONSOLE -> null;
-                case SARIF -> outputTarget("aem-analyser.sarif");
-                case SONAR -> outputTarget("sonar-aem-analyser-report.json");
-                case HTML -> htmlTarget();
-                case JSON -> outputTarget("aem-analyser-report.json");
-                case TEXT -> outputTarget("aem-analyser.txt");
-                case JUNIT -> outputTarget("aem-analyser-junit.xml");
-                case GITHUB -> outputTarget("github-annotations.txt");
-                case GITLAB -> outputTarget("gitlab-code-quality.json");
-                case AZURE -> outputTarget("azure-pipelines.log");
-            }));
-        }
-        if (!noHtml && !reportFormats.contains(ReportFormat.HTML)) {
-            // --html <path> wins over the default location; otherwise the dashboard is generated on
-            // every run unless explicitly disabled.
-            plans.add(new ReportPlan(ReportFormat.HTML, htmlTarget()));
+        for (ReportPlan plan : resolveReports(reportFormats)) {
+            Path parent = plan.target() == null ? null : plan.target().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            plans.add(plan);
         }
         return plans;
+    }
+
+    /**
+     * Pure path resolution for one run: it creates nothing, so the ambiguity check can fail as a
+     * usage error before the scan instead of after it.
+     *
+     * <p>One {@code -o} path cannot silently absorb two formats (#135). JSON, SONAR and GITLAB all
+     * end in {@code .json}, so the extension alone does not say which document {@code -o aem.json}
+     * names: the canonical file name does. Resolution is therefore:
+     * <ul>
+     *   <li>{@code -o} is a directory → every format writes its canonical name inside it;</li>
+     *   <li>{@code -o} names a format's canonical file (e.g. {@code sonar-aem-analyser-report.json})
+     *       → that format writes it, the others go to the parent directory under their own names;</li>
+     *   <li>{@code -o} names some other file whose extension only one requested format uses (e.g.
+     *       {@code -o build/aem.sarif -f SARIF}) → that format writes it;</li>
+     *   <li>{@code -o} names a file whose extension two requested formats share (e.g.
+     *       {@code -o out/aem.json -f JSON,SONAR}) → usage error naming the collision, because
+     *       writing both would silently replace one report with the other.</li>
+     * </ul>
+     */
+    private List<ReportPlan> resolveReports(List<ReportFormat> reportFormats) {
+        List<ReportFormat> formats = plannedFileFormats(reportFormats);
+        List<ReportPlan> plans = new ArrayList<>();
+        if (reportFormats.contains(ReportFormat.CONSOLE)) {
+            plans.add(new ReportPlan(ReportFormat.CONSOLE, null));
+        }
+
+        Path base = (outputDirectory != null ? outputDirectory : Path.of("target/aem-analyser"))
+                .toAbsolutePath().normalize();
+        if (!looksLikeReportFile(base)) {
+            for (ReportFormat format : formats) {
+                plans.add(new ReportPlan(format, base.resolve(format.defaultFileName())));
+            }
+            return plans;
+        }
+
+        Path parent = base.getParent() != null ? base.getParent() : base;
+        List<ReportFormat> resolvedViaBase = new ArrayList<>();
+        for (ReportFormat format : formats) {
+            if (format == ReportFormat.HTML && htmlReport != null && !htmlReport.isBlank()) {
+                plans.add(new ReportPlan(format, Path.of(htmlReport).toAbsolutePath().normalize()));
+            } else {
+                resolvedViaBase.add(format);
+            }
+        }
+
+        String baseName = base.getFileName().toString();
+        ReportFormat named = resolvedViaBase.stream()
+                .filter(format -> baseName.equals(format.defaultFileName()))
+                .findFirst().orElse(null);
+        String extension = extensionOf(base);
+        List<ReportFormat> sameExtension = resolvedViaBase.stream()
+                .filter(format -> extension.equals(extensionOf(Path.of(format.defaultFileName()))))
+                .toList();
+        ReportFormat owner;
+        if (named != null) {
+            owner = named;
+        } else if (sameExtension.size() == 1) {
+            owner = sameExtension.get(0);
+        } else if (sameExtension.size() > 1) {
+            throw new IllegalArgumentException("Ambiguous -o " + displayPath(base) + ": "
+                    + formatNames(sameExtension) + " all write a ." + extension + " report, so one "
+                    + "path cannot name more than one of them. Name the file canonically ("
+                    + canonicalNames(sameExtension) + ") or pass a directory.");
+        } else {
+            owner = null;
+        }
+        for (ReportFormat format : resolvedViaBase) {
+            Path target = format == owner ? base : parent.resolve(format.defaultFileName());
+            plans.add(new ReportPlan(format, target));
+        }
+        return plans;
+    }
+
+    private static String formatNames(List<ReportFormat> formats) {
+        List<String> names = new ArrayList<>();
+        formats.forEach(format -> names.add(format.name()));
+        return String.join(", ", names);
+    }
+
+    private static String canonicalNames(List<ReportFormat> formats) {
+        List<String> names = new ArrayList<>();
+        formats.forEach(format -> names.add(format.defaultFileName()));
+        return String.join(" or ", names);
     }
 
     private void export(AnalysisReport report, List<ReportFormat> reportFormats,
@@ -1661,14 +1846,6 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         return absolute.startsWith(cwd) ? cwd.relativize(absolute).toString() : absolute.toString();
     }
 
-    /** Destination for the HTML dashboard: an explicit --html path, else the output directory. */
-    private Path htmlTarget() throws IOException {
-        if (htmlReport != null && !htmlReport.isBlank()) {
-            return Path.of(htmlReport).toAbsolutePath().normalize();
-        }
-        return outputTarget("aem-analyser-report.html");
-    }
-
     private void writeHtmlReport(AnalysisReport report,
                                  List<io.github.rohithv16.aem.analyser.core.history.RunSummary> history,
                                  Path target, java.time.Clock reportClock) throws IOException,
@@ -1684,33 +1861,38 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         progress("HTML report written to " + target);
     }
 
-    /**
-     * Resolves where one report file is written.
-     *
-     * <p>{@code -o} accepts either a directory or a file path. A path whose extension names a report
-     * format is written as that file; anything else is a directory, so {@code -o out} keeps working.
-     * When {@code -o} names a file for a <em>different</em> format (e.g. {@code -f SARIF,HTML}), the
-     * other reports go to the parent directory instead of fighting over one path.
-     */
-    private Path outputTarget(String fileName) throws IOException {
-        Path base = (outputDirectory != null ? outputDirectory : Path.of("target/aem-analyser"))
-                .toAbsolutePath().normalize();
-        if (!looksLikeReportFile(base)) {
-            return Files.createDirectories(base).resolve(fileName);
-        }
-        Path parent = base.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        if (extensionOf(base).equals(extensionOf(Path.of(fileName)))) {
-            return base;
-        }
-        return (parent != null ? parent : base).resolve(fileName);
-    }
-
     /** Extensions a {@code -o} path may carry to be read as a file rather than a directory. */
     private static final Set<String> REPORT_FILE_EXTENSIONS =
             Set.of("sarif", "json", "html", "htm", "txt", "log", "xml");
+
+    /**
+     * Adds the format implied by an {@code -o} file extension, so the example {@code --help} prints
+     * ({@code -o out/aem.sarif}) writes the SARIF report instead of silently writing only the HTML
+     * dashboard. It is an addition: an explicitly requested format still runs, and the format set is
+     * never replaced.
+     */
+    private void applyOutputExtensionFormat() {
+        if (outputDirectory == null || !looksLikeReportFile(outputDirectory)) {
+            return;
+        }
+        ReportFormat implied = switch (extensionOf(outputDirectory)) {
+            case "sarif" -> ReportFormat.SARIF;
+            case "json" -> ReportFormat.JSON;
+            case "xml" -> ReportFormat.JUNIT;
+            case "txt", "log" -> ReportFormat.TEXT;
+            case "html", "htm" -> ReportFormat.HTML;
+            default -> null;
+        };
+        if (implied == null
+                || formats.stream().anyMatch(format -> format != null
+                        && implied.name().equalsIgnoreCase(format.strip()))) {
+            return;
+        }
+        List<String> merged = new ArrayList<>(formats);
+        merged.add(implied.name());
+        formats = merged;
+        progress("[INFO] Output " + outputDirectory + " selects the " + implied + " report format.");
+    }
 
     /** True when an output path names a file: an existing file, or a known report extension. */
     static boolean looksLikeReportFile(Path path) {

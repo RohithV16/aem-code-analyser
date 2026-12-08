@@ -21,6 +21,7 @@ rule_tags: "dead-code, i18n, htl"
 
     <article class="rule-card rule-card--page" id="aem-dead-006" data-family="DEAD">
         <p class="rule-card__summary">Translation key used by a template or model has no entry in the baseline (en) dictionary.</p>
+        <p class="muted">Published at WARNING; <code>MISSING_BASELINE_DICTIONARY</code> is INFO.</p>
         <h2>Why it matters</h2>
         <p>AEM prints the raw key when ${&#39;key&#39; @ i18n} has no dictionary entry, so a missing translation ships to production as visible text. The build and the bundle both pass, and the only signal is a customer reading &quot;checkout.title&quot; on the page. Keeping every locale in step by hand also guarantees that the en dictionary silently drifts behind the templates.</p>
         <h2>How to fix it</h2>
