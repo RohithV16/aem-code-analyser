@@ -150,14 +150,23 @@ if [ -n "$FROM" ]; then
   [ -f "${ASSET_DIR}/SHA256SUMS.txt" ] || die "no SHA256SUMS.txt in ${ASSET_DIR}"
   SUMS="${ASSET_DIR}/SHA256SUMS.txt"
   if [ -z "$VERSION" ]; then
-    # Derive the version from the jar name, else fall back to the sums' own jar line.
+    # A jar named for a release carries its version; otherwise read it from the manifest, which
+    # also names the versioned core and plugin jars. The stable `aem-analyser-cli.jar` — the name
+    # v1.0.10 publishes and the verify page hands out — has no version in its own name.
     JAR_NAME="$(basename "$FROM" 2>/dev/null || true)"
     case "$JAR_NAME" in
       aem-analyser-cli-[0-9]*.jar)
         VERSION="${JAR_NAME#aem-analyser-cli-}"; VERSION="${VERSION%.jar}" ;;
-      *) VERSION="$(awk '$2 ~ /aem-analyser-cli/ { print $2; exit }' "$SUMS" \
-                    | sed -n 's/^aem-analyser-cli-\(.*\)\.jar$/\1/p')" ;;
     esac
+    if [ -z "$VERSION" ]; then
+      VERSION="$(awk '$2 ~ /^aem-analyser-cli-[0-9]/ { name = $2;
+          sub(/^aem-analyser-cli-/, "", name); sub(/\.jar$/, "", name); print name; exit }' "$SUMS")"
+    fi
+    if [ -z "$VERSION" ]; then
+      VERSION="$(awk '$2 ~ /^aem-analyser-(core|maven-plugin)-[0-9]/ { name = $2;
+          sub(/^aem-analyser-(core|maven-plugin)-/, "", name); sub(/\.jar$/, "", name);
+          print name; exit }' "$SUMS")"
+    fi
     [ -n "$VERSION" ] || die "could not infer the version from --from; pass --version"
   fi
 else
