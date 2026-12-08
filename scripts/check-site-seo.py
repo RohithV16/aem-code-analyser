@@ -328,6 +328,143 @@ def check_verify(pages: list[dict[str, str]]) -> None:
     assert "demo-fixture-note" in demo_script, "regenerating the demo must re-add the banner"
 
 
+def check_home_families(pages: list[dict[str, str]]) -> None:
+    """The overview's family table is derived from the generated catalogue, not written from memory."""
+    home = next(page for page in pages if page["url"] == "/")
+    index = next(page for page in pages if page["url"] == "/issues/")
+    issues_html = Path(str(index["path"])).read_text(encoding="utf-8")
+    home_html = Path(str(home["path"])).read_text(encoding="utf-8")
+
+    cards = re.findall(r'<article class="rule-card"(?![^>]*rule-card--page)[^>]*data-family="([A-Z0-9]+)"', issues_html)
+    assert cards, "the /issues/ index has no rule cards"
+    counts: dict[str, int] = {}
+    for family in cards:
+        counts[family] = counts.get(family, 0) + 1
+
+    # Every generated family section must own an anchor the home page can link to.
+    for family in counts:
+        assert f'id="family-{family.lower()}"' in issues_html, f"/issues/ has no #family-{family.lower()} section"
+
+    start = home_html.find("<h2>Every finding explains itself</h2>")
+    assert start >= 0, "the overview no longer has the 'Every finding explains itself' section"
+    section = home_html[start:home_html.find("</section>", start)]
+    rows = dict(re.findall(
+        r'<td class="mono">([A-Z0-9]+)</td><td class="mono">(\d+)</td>', section))
+    assert rows, "the overview's family table has no rows"
+
+    assert set(rows) == set(counts), (
+        f"overview families {sorted(rows)} do not match the catalogue {sorted(counts)}")
+    for family, count in counts.items():
+        assert int(rows[family]) == count, (
+            f"overview says {family} has {rows[family]} rules, the catalogue has {count}")
+        assert f'/issues/#family-{family.lower()}"' in section, (
+            f"overview family {family} does not link its catalogue anchor")
+
+    words = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven",
+             8: "Eight", 9: "Nine", 10: "Ten", 11: "Eleven", 12: "Twelve"}
+    assert len(counts) in words, f"no spelled-out count for {len(counts)} families"
+    assert f"{words[len(counts)]} rule families" in home_html, (
+        f"the overview must say '{words[len(counts)]} rule families', not a stale number")
+    assert "AEM-A11Y" not in home_html or "A11Y" in rows, "accessibility rules are invisible from the front page"
+    assert "AEM-WF" not in home_html or "WF" in rows, "workflow rules are invisible from the front page"
+
+
+def check_cli_reference(pages: list[dict[str, str]]) -> None:
+    """Every option the parser declares is documented, and every documented flag exists."""
+    page = next((page for page in pages if page["url"] == "/reference/"), None)
+    assert page, "docs/reference/index.html is missing"
+    html = Path(str(page["path"])).read_text(encoding="utf-8")
+    table = html[html.find('id="flags"'):html.find('id="formats"')]
+    assert table, "the reference has no flags section"
+
+    source = (Path(__file__).resolve().parent.parent
+              / "aem-analyser-cli/src/main/java/io/github/rohithv16/aem/analyser/cli/AnalyserCli.java")
+    assert source.is_file(), f"cannot read the CLI source at {source}"
+    declared: set[str] = set()
+    source_text = source.read_text(encoding="utf-8")
+    for names in re.findall(r"@Option\(names = (\{[^}]*\}|\"[^\"]*\")", source_text):
+        declared.update(re.findall(r'"(--[a-z0-9-]+)"', names))
+
+    missing = sorted(name for name in declared
+                     if name not in table and f"--[no-]{name[2:]}" not in table)
+    assert not missing, f"the flags table omits parser options: {', '.join(missing)}"
+
+    # --no-html is a real option; --no-sonar/--no-cache are picocli negations of a negatable one.
+    negations = {"--no-sonar", "--no-cache", "--no-html", "--help", "--version"}
+    documented = set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]+)", table))
+    unknown = sorted(documented - declared - negations)
+    assert not unknown, f"the flags table documents options the parser does not have: {', '.join(unknown)}"
+
+    for name in ("--[no-]cache", "--debug", "--group-by", "--report-epoch", "SOURCE_DATE_EPOCH"):
+        assert name in table, f"the flags table omits {name}"
+    assert "--no-cache" in table and "cold parse" in table, "--no-cache needs its description"
+    assert "byte-identical" in table, "--report-epoch must explain reproducibility"
+    assert "SOURCE_DATE_EPOCH" in table and "--report-epoch" in table, "the env var must be documented"
+
+    assert "One id has no per-line hook" in html, (
+        "only AEM-DUP-010 has no suppression hook; AEM-QUAL-006 is not one")
+    assert "Two ids have no suppression hook" not in html
+    assert "AEM-QUAL-006" in html and "suppresses the" in html, (
+        "the reference must say a retired id's directive still suppresses its replacement")
+    assert "<td class=\"mono\">3</td>" in html, "the reference must document exit 3"
+
+
+def check_getting_started(pages: list[dict[str, str]]) -> None:
+    """The onboarding page quotes a run the build really prints and teaches the real exit codes."""
+    page = next((page for page in pages if page["url"] == "/getting-started/"), None)
+    assert page, "docs/getting-started/index.html is missing"
+    html = Path(str(page["path"])).read_text(encoding="utf-8")
+
+    assert "Total Violations: 10 (4 Errors, 5 Warnings, 1 Info)" in html, (
+        "getting-started must quote the fixture's real console total")
+    assert "Execution Time" not in html, "the build prints no Execution Time line"
+    assert "1 Infos" not in html, "the build pluralises 1 as Info"
+    assert "GATE FAILED: 4 error-severity findings detected." in html, "the quoted tail must be real"
+    assert "console output · head" in html and "console output · tail" in html, (
+        "the sample is a head and a tail, not a closing total")
+
+    for code, phrase in (("2", "Usage error or unreadable input"),
+                         ("3", "Internal error")):
+        assert re.search(rf'<td class="mono">{code}</td>\s*<td>{re.escape(phrase)}', html), (
+            f"the exit-code table must have a row for {code} ({phrase})")
+    assert "Exit code 3" in html, "troubleshooting must name exit 3"
+    assert "three-module" not in html, "the fixture has four modules"
+    assert "four-module fixture" in html
+
+    assert 'id="one-verdict"' in html, "the build pages must state the three-entry-point contract"
+    contract = html[html.find('id="one-verdict"'):]
+    for entry in ("aem-analyser", "mvn …:check", "aemAnalyserCheck", ".aem-analyser.yml",
+                  ".aem-analyser-baseline.json"):
+        assert entry in contract, f"the contract section never mentions {entry}"
+
+    assert "io.github.rohithv16.aem-analyser" in html, "the Gradle plugin id must be on the build page"
+    assert "aemAnalyserCheck" in html and "1.1.0" in html, "the Gradle section needs its task and version"
+    assert "GitHub Packages" in html and "gpr.key" in html, "the Gradle route needs its registry credentials"
+    assert "build/aem-analyser/aem-analyser.sarif" in html, "the Gradle section must name its reports"
+
+
+def check_mcp_tags(pages: list[dict[str, str]]) -> None:
+    """The tag roster an MCP client reads must be the registry's, and `cloud` is not one."""
+    index = next(page for page in pages if page["url"] == "/issues/")
+    issues_html = Path(str(index["path"])).read_text(encoding="utf-8")
+    tags: set[str] = set()
+    for raw in re.findall(r"· tags ([^·]+) ·", issues_html):
+        tags.update(tag.strip() for tag in raw.split(",") if tag.strip())
+    assert "aem-cloud" in tags and "accessibility" in tags, "the generated pages lost their tag roster"
+
+    reference_page = next(page for page in pages if page["url"] == "/reference/")
+    reference = Path(str(reference_page["path"])).read_text(encoding="utf-8")
+    mcp = reference[reference.find('id="mcp"'):reference.find('id="exit-codes"')]
+    row = re.search(r'<td class="mono">list_rules</td>.*?</tr>', mcp, re.S)
+    assert row, "the MCP table has no list_rules row"
+    tag_zone = row.group(0).split("Tags are the registry's values:")[1].split("An unknown tag")[0]
+    documented = set(re.findall(r"<code>([a-z0-9-]+)</code>", tag_zone))
+    assert "aem-cloud" in documented, "the MCP section must advertise the real Cloud tag"
+    assert "cloud" not in documented, "`cloud` is not a registry tag; the tag is `aem-cloud`"
+    unknown = sorted(documented - tags)
+    assert not unknown, f"the MCP section documents tags the registry does not have: {unknown}"
+
+
 def main() -> int:
     config = site_config()
     pages = published_pages()
@@ -339,6 +476,10 @@ def main() -> int:
     check_cross_references(pages, rule_pages)
     check_compare(pages)
     check_verify(pages)
+    check_home_families(pages)
+    check_cli_reference(pages)
+    check_getting_started(pages)
+    check_mcp_tags(pages)
 
     base = config["url"] + config["baseurl"]
     indexable = [p for p in pages if p.get("sitemap") != "false"]
