@@ -113,7 +113,14 @@ def page_entries() -> list[dict[str, str]]:
         url = page_url(path)
         text = path.read_text(encoding="utf-8")
         title = data.get("title") or ("AEM Code Analyser" if url == "/" else url)
-        body = text.split("\n---", 2)[-1]
+        # Strip exactly the front matter fence, not the first "\n---" anywhere in the page: a
+        # console block legitimately contains a line of dashes, and splitting on that truncated
+        # every section above it out of the corpus.
+        if text.startswith("---\n"):
+            fence = text.find("\n---", 3)
+            body = text[fence + 4:] if fence >= 0 else text
+        else:
+            body = text
         summary = data.get("description", "")
         entries.append({
             "id": url,

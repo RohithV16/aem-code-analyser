@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from html import unescape
 from pathlib import Path
 
 DOCS = Path(sys.argv[1] if len(sys.argv) > 1 else "docs")
@@ -496,6 +497,91 @@ def check_getting_started(pages: list[dict[str, str]]) -> None:
     assert "build/aem-analyser/aem-analyser.sarif" in html, "the Gradle section must name its reports"
 
 
+def check_ci_recipes(pages: list[dict[str, str]]) -> None:
+    """The CI page has to be reachable, platform-complete and quote the reports the jar writes."""
+    page = next((page for page in pages if page["url"] == "/ci-recipes/"), None)
+    assert page, "docs/ci-recipes/index.html is missing"
+    assert page.get("sitemap") != "false", "/ci-recipes/ must be indexable, or jekyll-sitemap drops it"
+    assert page.get("layout") == "default", "/ci-recipes/ must wear the canonical layout"
+    assert page.get("nav") == "ci", "/ci-recipes/ must own the nav slot it highlights"
+    assert page.get("description"), "/ci-recipes/ has no meta description"
+    html = Path(str(page["path"])).read_text(encoding="utf-8")
+
+    # Reachable from the main nav and from the page a reader arrives on before CI.
+    header = (DOCS / "_includes/site-header.html").read_text(encoding="utf-8")
+    assert 'href="{{ site.baseurl }}/ci-recipes/"' in header, "the main nav must link /ci-recipes/"
+    footer = (DOCS / "_includes/site-footer.html").read_text(encoding="utf-8")
+    assert "/ci-recipes/" in footer, "the footer's Documentation column must link /ci-recipes/"
+    start = (DOCS / "getting-started/index.html").read_text(encoding="utf-8")
+    assert "/ci-recipes/" in start, "getting-started's CI section must link /ci-recipes/"
+    reference = (DOCS / "reference/index.html").read_text(encoding="utf-8")
+    assert "/ci-recipes/" in reference, "the CLI reference's format table must link /ci-recipes/"
+
+    # Five consumers, five sections. A platform without its own section is a platform without a recipe.
+    for anchor, platform in (("github-actions", "GitHub Actions"), ("gitlab-ci", "GitLab CI"),
+                             ("jenkins", "Jenkins"), ("azure-pipelines", "Azure Pipelines"),
+                             ("sonar", "SonarQube")):
+        section = re.search(r'<section id="' + anchor + r'">(.*?)</section>', html, re.S)
+        assert section, f"/ci-recipes/ has no #{anchor} section"
+        assert re.search(r"<h2>", section.group(1)), f"/ci-recipes/#{anchor} has no heading"
+        assert platform in section.group(1), f"/ci-recipes/#{anchor} never names {platform}"
+
+    # The wiring that makes each recipe work has to be the real one, not a paraphrase.
+    for needle in (
+        "RohithV16/aem-code-analyser@v1",
+        "security-events: write",
+        "upload-sarif",
+        "io.github.rohithv16:aem-analyser-maven-plugin:1.0.10:check",
+        "codequality: target/aem-analyser/gitlab-code-quality.json",
+        "junit: target/aem-analyser/aem-analyser-junit.xml",
+        "junit 'target/aem-analyser/aem-analyser-junit.xml'",
+        "sh install.sh --version 1.0.10",
+        "failOnStderr: false",
+        "sonar.externalIssuesReportPaths=target/sonar/sonar-aem-analyser-report.json",
+    ):
+        assert needle in html, f"/ci-recipes/ never shows {needle}"
+
+    # The artifact names are the tool's fixed ReportFormat file names.
+    for artifact in ("github-annotations.txt", "gitlab-code-quality.json",
+                     "aem-analyser-junit.xml", "azure-pipelines.log",
+                     "sonar-aem-analyser-report.json"):
+        assert artifact in html, f"/ci-recipes/ never names {artifact}"
+
+    # Quoted report shapes: counts, fingerprint and logging-command syntax come from a real run.
+    unescaped = unescape(html)
+    for quote in (
+        '<testsuite name="aem-code-analyser" tests="10" failures="9" errors="0" skipped="1" time="0">',
+        '"fingerprint" : "04396f442de043c3"',
+        '"engineId": "aem-code-analyser"',
+        "##vso[task.logissue type=warning;sourcepath=bundle/src/main/java/com/acme/servlet/OneServlet.java;linenumber=4;columnnumber=1;code=AEM-QUAL-001]",
+        "::warning file=bundle/src/main/java/com/acme/servlet/OneServlet.java,line=4,col=1,title=AEM-QUAL-001::",
+    ):
+        assert quote in unescaped, f"/ci-recipes/ does not quote the real report line: {quote}"
+
+    # The gate-policy section is the opinionated half: ERROR first, WARNING as a ratchet.
+    policy = re.search(r'<section id="gate-policy">(.*?)</section>', html, re.S)
+    assert policy, "/ci-recipes/ has no #gate-policy section"
+    text = policy.group(1)
+    assert "<h2>" in text, "/ci-recipes/#gate-policy has no heading"
+    for claim in ("--fail-on ERROR", "--update-baseline", "WARNING", "--max-warnings",
+                  "--fail-on NONE", "aem-analyser-disable-next-line", "enabled: false"):
+        assert claim in text, f"/ci-recipes/#gate-policy never mentions {claim}"
+    assert "5 warning(s) exceed --max-warnings 1." in text, (
+        "/ci-recipes/#gate-policy must quote the threshold failure")
+    assert "GATE NOT ENFORCED" in text, (
+        "/ci-recipes/#gate-policy must quote the report-only verdict")
+    assert "findings at or above --fail-on WARNING detected." in text, (
+        "/ci-recipes/#gate-policy must quote the WARNING gate")
+    assert "evaluateGate" in text, "the policy must cite the method that decides the verdict"
+
+    # jekyll-sitemap derives its URL set from the source tree, so this asserts the page will be in it.
+    config = site_config()
+    base = config["url"] + config["baseurl"]
+    indexable = [p for p in pages if p.get("sitemap") != "false"]
+    assert base + "/ci-recipes/" in {base + p["url"] for p in indexable}, (
+        "/ci-recipes/ would be absent from the generated sitemap")
+
+
 def check_mcp_tags(pages: list[dict[str, str]]) -> None:
     """The tag roster an MCP client reads must be the registry's, and `cloud` is not one."""
     index = next(page for page in pages if page["url"] == "/issues/")
@@ -533,6 +619,7 @@ def main() -> int:
     check_home_families(pages)
     check_cli_reference(pages)
     check_getting_started(pages)
+    check_ci_recipes(pages)
     check_mcp_tags(pages)
 
     base = config["url"] + config["baseurl"]
