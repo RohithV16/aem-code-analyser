@@ -10,6 +10,7 @@ import io.github.rohithv16.aem.analyser.core.rules.RuleContext;
 import io.github.rohithv16.aem.analyser.core.rules.RuleEvaluator;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -273,10 +274,28 @@ public final class AemCloud003Rule implements RuleEvaluator {
         }
 
         for (Path file : context.fileInventory().filesUnder(root)) {
+            if (!isScannable(file, context.maxFileSizeBytes())) {
+                continue;
+            }
             scanFileForSystemUsers(file, users);
         }
 
         return users;
+    }
+
+    /**
+     * Declaration sources are hand-written text; generated reports, logs, bundles and native
+     * binaries are not. The run's {@code --max-file-size} cap therefore bounds this scan exactly
+     * as it bounds every parser: on a real reactor the generated artifacts are gigabytes and read
+     * line by line they dominated the whole rule phase.
+     */
+    private boolean isScannable(Path file, long maxFileSizeBytes) {
+        try {
+            return Files.size(file) <= maxFileSizeBytes;
+        } catch (IOException e) {
+            // A vanished or unreadable file has no declarations to contribute.
+            return false;
+        }
     }
 
     private void scanFileForSystemUsers(Path file, Set<String> users) {

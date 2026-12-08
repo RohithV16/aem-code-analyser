@@ -498,6 +498,10 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     int executePhase(String phase, Phase body) {
         try {
             return body.run();
+        } catch (OutOfMemoryError e) {
+            // A capacity problem, not a verdict: without this it leaves through picocli as exit 1,
+            // which every CI step reads as "the gate failed".
+            return outOfMemory(phase, e);
         } catch (AnalysisException e) {
             stderr.println("[ERROR] Analysis failed: " + FailureMessage.stripFailurePrefixes(e.getMessage()));
             debugTrace(e);
@@ -518,6 +522,19 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             // A checked failure nobody anticipated is still the analyser breaking, never a verdict.
             return phaseFailed(phase, e);
         }
+    }
+
+    /**
+     * A heap exhaustion is a capacity problem, not a finding in the project. The JVM's bare stack
+     * trace names no remedy and the exit code it produces (1) is the gate-failure code, so a CI
+     * step would blame the analysed code for the machine's heap.
+     */
+    private int outOfMemory(String phase, OutOfMemoryError failure) {
+        error("The analyser ran out of memory during " + phase
+                + ". Raise the JVM heap (for example -Xmx1g) or analyse a smaller tree;"
+                + " this run says nothing about your project.");
+        debugTrace(failure);
+        return EXIT_INTERNAL;
     }
 
     /** One sentence for a phase that crashed; the trace stays behind {@code --debug}. */

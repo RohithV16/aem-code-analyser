@@ -209,6 +209,19 @@ class AnalyserCliFailureTest {
     }
 
     @Test
+    void outOfMemoryIsACapacityErrorNotAGateFailure() {
+        CliTestSupport.Run run = runPhase(false, () -> {
+            throw new OutOfMemoryError("Java heap space");
+        });
+
+        assertEquals(3, run.exitCode(), text(run));
+        assertTrue(run.errors().contains("ran out of memory during analysis"), text(run));
+        assertTrue(run.errors().contains("-Xmx"), "the message must name the remedy:\n" + text(run));
+        assertFalse(run.errors().contains("Exception in thread"), text(run));
+        assertFalse(run.errors().contains("\tat io.github"), text(run));
+    }
+
+    @Test
     void debugPrintsTheStackTrace() {
         CliTestSupport.Run run = runPhase(true, () -> {
             throw new IllegalStateException("boom");

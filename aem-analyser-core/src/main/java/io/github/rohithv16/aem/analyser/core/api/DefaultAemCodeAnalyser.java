@@ -131,7 +131,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             RuleContext ruleContext = new RuleContext(buildResult.graph(), buildResult,
                     Set.copyOf(exportedPatterns), dependencyIndex, context.ignoredServices(), context.projectRoot(),
                     htlUsages, cqComponents, htlUnsafeContexts, discoveryResult.modules(),
-                    htlIncludes, htlResources, inventory);
+                    htlIncludes, htlResources, inventory, context.maxFileSizeBytes());
             List<Violation> violations = new ArrayList<>();
             for (RuleEvaluator rule : rules) {
                 // Between evaluators, not inside one: a rule cannot be interrupted safely, but no

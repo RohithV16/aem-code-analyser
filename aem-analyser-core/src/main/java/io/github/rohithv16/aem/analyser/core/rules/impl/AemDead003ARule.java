@@ -17,8 +17,9 @@ import java.util.Set;
 
 /**
  * FEAT-RULE-05: Rule AEM-DEAD-003A — Unused OSGi Services.
- * Evaluates service interface package exports and the tightened {@code immediate = true}
- * semantics: unused business services never escape analysis because of immediate activation.
+ * Evaluates service interface package exports and the {@code immediate = true} semantics: an unused
+ * business service is still reported when it is immediate, because activation alone serves nothing —
+ * unless the component declares a lifecycle method, which is an entry point in its own right.
  */
 public final class AemDead003ARule implements RuleEvaluator {
 
@@ -38,6 +39,15 @@ public final class AemDead003ARule implements RuleEvaluator {
                 continue;
             }
             if (context.graph().inDegree(component, EdgeType.INJECTS_SERVICE) > 0) {
+                continue;
+            }
+            // Exemption 1: an immediate component with its own lifecycle method has an entry point that
+            // does not need a consumer. A scheduler or servlet registrar registers its job in
+            // @Activate and runs whether or not anything injects the service it also exposes;
+            // reporting it as dead code recommends deleting a component that is doing work on every
+            // start. A component without a lifecycle method is still only reachable through injection,
+            // so immediate=true alone is not an exemption.
+            if (component.isImmediate() && component.hasLifecycleMethod()) {
                 continue;
             }
             Set<String> implementedTypes = new HashSet<>(component.getServiceInterfaces());

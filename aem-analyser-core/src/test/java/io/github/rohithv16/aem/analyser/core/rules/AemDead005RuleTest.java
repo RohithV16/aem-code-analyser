@@ -108,6 +108,38 @@ class AemDead005RuleTest {
                 "A policy list entry is compared whole, like a template load");
     }
 
+    /**
+     * The Author editor-hook idiom: a project label riding on a platform category that AEM loads on
+     * every edit session. The bundle renders, so neither category is dead; reporting the alias told
+     * the project to delete assets the editor is already loading.
+     */
+    @Test
+    void categoryLoadedAlongsideAPlatformCategoryIsNotOrphaned() throws IOException {
+        clientlib("clientlib-editor-hook", "acme.separator.editor.hook,cq.authoring.editor.hook");
+
+        assertEquals(List.of(), orphanedCategories(),
+                "a clientlib AEM loads through its platform category is not dead code");
+    }
+
+    /** The control: without the platform category the same clientlib is genuinely orphaned. */
+    @Test
+    void categoryWithoutAPlatformSiblingIsStillOrphaned() throws IOException {
+        clientlib("clientlib-editor-hook", "acme.separator.editor.hook");
+
+        assertEquals(List.of("acme.separator.editor.hook"), orphanedCategories());
+    }
+
+    /** The control: a template load keeps an alias alive even when no platform category is declared. */
+    @Test
+    void categoryLoadedByATemplateIsNotOrphanedEvenWithoutPlatformSibling() throws IOException {
+        clientlib("clientlib-editor-hook", "acme.separator.editor.hook,acme.separator.runtime");
+        template("components/separator/separator.html",
+                "<sly data-sly-call=\"${clientLib.css @ categories='acme.separator.runtime'}\"/>");
+
+        assertEquals(List.of(), orphanedCategories(),
+                "one loaded category keeps the whole client library on the page");
+    }
+
     private void policy(String relative, String attributes) throws IOException {
         Path file = root.resolve("ui.content/src/main/content/jcr_root").resolve(relative);
         Files.createDirectories(file.getParent());

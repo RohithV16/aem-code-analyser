@@ -103,8 +103,55 @@ class DuplicateRulesTest {
     }
 
     @Test
+    void testAemDup001_pathConflictPairingRespectsServiceRanking() {
+        // Rankings 10 / 0 / 10 on one path: only the two rank-10 servlets shadow each other, because
+        // Sling resolves the path by ranking. The rank-0 servlet is not shadowed by anything.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.RankTenA", 10, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=10")),
+                servlet("com.example.RankZeroB", 20, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=0")),
+                servlet("com.example.RankTenC", 30, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=10"))));
+
+        assertEquals(1, violations.size(), () -> "Only the equal-ranking pair collides: " + violations);
+        Violation violation = violations.get(0);
+        assertEquals("DUPLICATE_SERVLET_PATH", violation.subtype());
+        assertEquals("RankTenC.java", Path.of(violation.filePath()).getFileName().toString(),
+                () -> "The report must point at the second rank-10 servlet: " + violation.filePath());
+        assertTrue(violation.message().contains("'com.example.RankTenA'"),
+                () -> "The peer must be the other rank-10 servlet: " + violation.message());
+        assertTrue(violation.message().contains("identical service.ranking (10)."),
+                () -> "The named ranking must be the shared one: " + violation.message());
+        assertEquals(1, violation.relatedLocations().size());
+        assertTrue(violation.relatedLocations().get(0).filePath().endsWith("RankTenA.java"),
+                () -> "The related location must be the rank-10 peer: "
+                        + violation.relatedLocations().get(0).filePath());
+    }
+
+    @Test
+    void testAemDup001_rankedOverrideDoesNotConflictWithTheDefaultRanking() {
+        // A ranked override (service.ranking=10) beside a default-ranked servlet is a legitimate,
+        // unambiguous registration: Sling picks the higher ranking and there is nothing to fix.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.RankedOverride", 10, Set.of(
+                        "sling.servlet.paths=/bin/acme/data",
+                        "service.ranking=10")),
+                servlet("com.example.DefaultRank", 20, Set.of(
+                        "sling.servlet.paths=/bin/acme/data"))));
+
+        assertTrue(violations.isEmpty(),
+                () -> "A ranking difference resolves the path conflict: " + violations);
+    }
+
+    @Test
     void testAemDup001_defaultSelectorDoesNotCollideWithNamedSelector() {
-        // An omitted selector list is Sling's default entry, not a wildcard.
+        // An omitted selector list is Sling's registration without a selector segment, not a wildcard:
+        // ServletResourceProviderFactory.addByType maps an empty list to a single null entry that adds
+        // no selector to the mounted path, so it only serves selector-less requests.
         List<Violation> violations = evaluateDup001(List.of(
                 servlet("com.example.DefaultSelector", 10, Set.of(
                         "sling.servlet.resourceTypes=acme/components/text",
@@ -116,6 +163,66 @@ class DuplicateRulesTest {
 
         assertTrue(violations.isEmpty(),
                 () -> "The default selector does not overlap a named selector: " + violations);
+    }
+
+    @Test
+    void testAemDup001_omittedMethodsDefaultToGetAndHead() {
+        // An absent sling.servlet.methods binds GET and HEAD, so it collides with an explicit GET.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.ExplicitGet", 10, "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                        Set.of("sling.servlet.resourceTypes=acme/components/text",
+                                "sling.servlet.selectors=print",
+                                "sling.servlet.extensions=html",
+                                "sling.servlet.methods=GET")),
+                servlet("com.example.DefaultMethods", 20, "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                        Set.of("sling.servlet.resourceTypes=acme/components/text",
+                                "sling.servlet.selectors=print",
+                                "sling.servlet.extensions=html"))));
+
+        assertEquals(1, violations.size(), () -> "An omitted methods list defaults to GET: " + violations);
+        assertEquals("DUPLICATE_RESOURCE_TYPE_SERVLET", violations.get(0).subtype());
+        assertTrue(violations.get(0).message().contains("method(s) 'GET'"),
+                () -> "The message must name the shared method: " + violations.get(0).message());
+    }
+
+    @Test
+    void testAemDup001_allMethodsServletDoesNotWidenTheRegistration() {
+        // Sling takes the methods default "regardless of which methods are actually implemented/handled
+        // by the servlet": extending SlingAllMethodsServlet registers nothing extra. A POST-only
+        // registration therefore shares no method with the GET/HEAD default.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.PostOnly", 10, "org.apache.sling.api.servlets.SlingAllMethodsServlet",
+                        Set.of("sling.servlet.resourceTypes=acme/components/text",
+                                "sling.servlet.selectors=print",
+                                "sling.servlet.extensions=html",
+                                "sling.servlet.methods=POST")),
+                servlet("com.example.DefaultMethods", 20, "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                        Set.of("sling.servlet.resourceTypes=acme/components/text",
+                                "sling.servlet.selectors=print",
+                                "sling.servlet.extensions=html"))));
+
+        assertTrue(violations.isEmpty(),
+                () -> "POST does not overlap the GET/HEAD default: " + violations);
+    }
+
+    @Test
+    void testAemDup001_wildcardMethodsCoverDeclaredMethods() {
+        // sling.servlet.methods=* is the one value that binds every method, so it overlaps POST.
+        List<Violation> violations = evaluateDup001(List.of(
+                servlet("com.example.AnyMethod", 10, "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                        Set.of("sling.servlet.resourceTypes=acme/components/text",
+                                "sling.servlet.selectors=print",
+                                "sling.servlet.extensions=html",
+                                "sling.servlet.methods=*")),
+                servlet("com.example.PostOnly", 20, "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                        Set.of("sling.servlet.resourceTypes=acme/components/text",
+                                "sling.servlet.selectors=print",
+                                "sling.servlet.extensions=html",
+                                "sling.servlet.methods=POST"))));
+
+        assertEquals(1, violations.size(), () -> "A wildcard registration claims POST too: " + violations);
+        assertTrue(violations.get(0).message().contains("method(s) 'POST'"),
+                () -> "The message must name the declared method: " + violations.get(0).message());
     }
 
     @Test
@@ -138,10 +245,14 @@ class DuplicateRulesTest {
     }
 
     private OSGiComponentNode servlet(String fqn, int line, Set<String> properties) {
+        return servlet(fqn, line, "org.apache.sling.api.servlets.SlingSafeMethodsServlet", properties);
+    }
+
+    private OSGiComponentNode servlet(String fqn, int line, String superClass, Set<String> properties) {
         Path file = root.resolve(fqn.substring(fqn.lastIndexOf('.') + 1) + ".java");
         return new OSGiComponentNode(
                 fqn, fqn, JavaClassNode.Kind.CLASS,
-                Collections.emptySet(), "org.apache.sling.api.servlets.SlingSafeMethodsServlet",
+                Collections.emptySet(), superClass,
                 Collections.emptySet(), file,
                 new SourceLocation(file, line, 1),
                 List.of(), OSGiComponentNode.ConfigurationPolicy.OPTIONAL,

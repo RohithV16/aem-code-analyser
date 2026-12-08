@@ -54,3 +54,15 @@ class DuplicateTwo {
         return total;
     }
 }
+
+/**
+ * Clean twin of the AEM-DEAD-003A positive: an immediate component that registers a Sling job in its
+ * own {@code @Activate} method has an entry point and is not dead, even though nothing injects it.
+ */
+@Component(service = ScheduledPublicationProbe.class, immediate = true)
+class ScheduledPublicationProbe {
+    @org.osgi.service.component.annotations.Activate
+    protected void activate() {
+        // registers the recurring job
+    }
+}

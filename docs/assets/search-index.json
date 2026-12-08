@@ -7,6 +7,13 @@
   "url": "/"
  },
  {
+  "id": "/ci-recipes/",
+  "kind": "page",
+  "text": "Copy-paste pipelines for the four CI systems the analyser writes reports for — GitHub Actions, GitLab CI, Jenkins and Azure Pipelines — plus the SonarQube generic issue import and the gate policy that keeps a baseline shrinking. Pipelines · five consumers, one verdict CI recipes for the four systems the analyser already speaks to The analyser writes native reports, not a generic log: annotations GitHub renders on …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar",
+  "url": "/ci-recipes/"
+ },
+ {
   "id": "/compatibility/",
   "kind": "page",
   "text": "What may change in a patch, minor or major release — rule ids, severities, baselines and report schemas. On this page Rule ids Status and since rule-ids.lock Baselines Release-by-release Elsewhere CLI reference Issues and fixes Compatibility contract A gate is only useful if a green build stays green. Rule ids, their meaning and the files that remember a decision — the configuration, inline directives and the …",
@@ -30,7 +37,7 @@
  {
   "id": "/maintainers/",
   "kind": "page",
-  "text": "## 0. Current state **Live since 1.0.10.** `io.github.rohithv16:aem-code-analyser`, `aem-analyser-core` and `aem-analyser-maven-plugin` are on Maven Central with sources, javadoc and signatures; consumers need no repository entry and no credentials. ``` https://repo1.maven.org/maven2/io/github/rohithv16/ ``` Everything Central validates is produced by the `release-central` profile: | Requirement | Where it is …",
+  "text": "# Maven Central Publishing Guide for AEM Code Analyser This guide documents the complete procedure for publishing releases of `io.github.rohithv16:aem-code-analyser` and its submodules (`aem-analyser-core`, `aem-analyser-maven-plugin`, `aem-analyser-cli`) to **Maven Central** via the modern **Sonatype Central Portal** (`central.sonatype.com`). --- ## 0. Current state **Live since 1.0.10.** …",
   "title": "Maven Central publishing guide",
   "url": "/maintainers/"
  },
@@ -112,6 +119,55 @@
   "url": "/#install"
  },
  {
+  "id": "/ci-recipes/#azure-pipelines",
+  "kind": "section",
+  "text": "Azure Pipelines: logging commands Azure Pipelines: logging commands The AZURE format writes Azure's logging commands — ##vso[task.logissue type=…;sourcepath=…;linenumber=…;columnnumber=…;code=…] — which Azure turns into inline annotations on the build summary when they reach the task log. Write the file, then cat it in a step that always runs. azure-pipelines.yml trigger: - main pool: vmImage: ubuntu-latest steps: - …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — Azure Pipelines: logging commands",
+  "url": "/ci-recipes/#azure-pipelines"
+ },
+ {
+  "id": "/ci-recipes/#formats",
+  "kind": "section",
+  "text": "What each format writes What each format writes File names are fixed by ReportFormat ; --output selects where they go. A path that looks like a report file — an extension, or one of the canonical names above — is written as that file, and any other requested format goes beside it under its own name; an extensionless path is a directory. (The Maven plugin additionally treats outputFile as a single file whenever …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — What each format writes",
+  "url": "/ci-recipes/#formats"
+ },
+ {
+  "id": "/ci-recipes/#gate-policy",
+  "kind": "section",
+  "text": "Gate policy: start at ERROR, ratchet to WARNING Gate policy: start at ERROR, ratchet to WARNING The gate is one verdict computed once per run by AnalyserCli.evaluateGate() : the console block, the dashboard and the process exit code all read it. That makes the rollout a policy decision, not a wiring one. The sequence that works: Freeze today, gate errors. Write the baseline once, commit it, and run with --fail-on …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — Gate policy: start at ERROR, ratchet to WARNING",
+  "url": "/ci-recipes/#gate-policy"
+ },
+ {
+  "id": "/ci-recipes/#github-actions",
+  "kind": "section",
+  "text": "GitHub Actions: the composite action GitHub Actions: the composite action RohithV16/aem-code-analyser@v1 sets up the JDK, runs the plugin's check goal, emits native annotations, appends a severity table to the job summary and uploads the SARIF when the job grants it. Two steps are a complete gate: .github/workflows/quality.yml name: Quality on: pull_request: permissions: contents: read security-events: write # lets …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — GitHub Actions: the composite action",
+  "url": "/ci-recipes/#github-actions"
+ },
+ {
+  "id": "/ci-recipes/#gitlab-ci",
+  "kind": "section",
+  "text": "GitLab CI: the Code Quality widget GitLab CI: the Code Quality widget GitLab reads Code Climate JSON, which is exactly what GITLAB writes. Declare both reports under artifacts:reports , with when: always so a failed gate still publishes them. .gitlab-ci.yml stages: [quality] aem-code-analyser: stage: quality image: maven:3.9-eclipse-temurin-21 script: - mvn -B -ntp …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — GitLab CI: the Code Quality widget",
+  "url": "/ci-recipes/#gitlab-ci"
+ },
+ {
+  "id": "/ci-recipes/#jenkins",
+  "kind": "section",
+  "text": "Jenkins: JUnit publisher plus a gate step Jenkins: JUnit publisher plus a gate step Jenkins has no job-summary format to feed, so the useful half is the JUnit report — it puts findings on the build's Test Result page instead of one red log block. The CLI is the shortest install route; install.sh verifies the jar against the release's SHA256SUMS.txt and writes a launcher to $HOME/.local/bin/aem-analyser . Jenkinsfile …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — Jenkins: JUnit publisher plus a gate step",
+  "url": "/ci-recipes/#jenkins"
+ },
+ {
+  "id": "/ci-recipes/#sonar",
+  "kind": "section",
+  "text": "SonarQube: the generic issue import SonarQube: the generic issue import The SONAR format exists so findings land in Sonar next to its own rules, without a plugin. Write the report and point sonar.externalIssuesReportPaths at it — the property takes paths relative to the project base directory, and Sonar imports external issues on the next scan. bash java -jar aem-analyser-cli.jar . -f SONAR -o target/sonar …",
+  "title": "CI recipes: GitHub Actions, GitLab, Jenkins, Azure and Sonar — SonarQube: the generic issue import",
+  "url": "/ci-recipes/#sonar"
+ },
+ {
   "id": "/compare/",
   "kind": "decision",
   "text": "AEM static analysis that runs locally, without an AEM instance or a Sonar server — how it differs from the Cloud Manager gate, SonarQube with SonarJava, and Adobe's own Analyzer. Decision page Compared with the Cloud Manager gate, SonarQube and Adobe’s Analyzer “Why not just SonarQube plus the Cloud Manager gate?” is the fair question. Short answer: those two see one module at a time, and neither knows what an OSGi …",
@@ -184,7 +240,7 @@
  {
   "id": "/getting-started/",
   "kind": "guide",
-  "text": "Install AEM Code Analyser from Maven Central or as a CLI jar, run your first scan, read the dashboard, gate a pull request and tune the rules. On this page Before you start 1 · Run your first scan 2 · Read the results 3 · Add it to the build One verdict, three entry points 4 · Gate a pull request 5 · Run it in CI 6 · Tune it Troubleshooting Elsewhere Issues and fixes CLI reference Release notes Getting started Ten …",
+  "text": "Install AEM Code Analyser from Maven Central or as a CLI jar, run your first scan, read the dashboard, gate a pull request and tune the rules. On this page Before you start 1 · Run your first scan 2 · Read the results 3 · Add it to the build One verdict, three entry points 4 · Gate a pull request 5 · Run it in CI 6 · Tune it Troubleshooting Elsewhere Issues and fixes CLI reference CI recipes Release notes Getting …",
   "title": "Getting started",
   "url": "/getting-started/"
  },
@@ -975,7 +1031,7 @@
  {
   "id": "AEM-PERF-001",
   "kind": "rule",
-  "text": "aem-perf-001 unclosedresourceresolver resourceresolver obtained via factory is not closed in try-with-resources or finally. performance error wrap the resolver in try-with-resources. a resolver obtained from the factory and never closed keeps its jcr session and its caches alive for the life of the jvm. aem as a cloud service logs leaked resolvers and eventually refuses new ones, so the instance degrades instead of failing fast. always obtain the resolver in a try-with-resources block, or close it in a finally block, and never hand it to another thread. perf",
+  "text": "aem-perf-001 unclosedresourceresolver resourceresolver obtained via factory is not closed in try-with-resources or finally. performance error wrap the resolver in try-with-resources. a resolver obtained from the factory and never closed keeps its jcr session and its caches alive for the life of the jvm. aem as a cloud service logs leaked resolvers and eventually refuses new ones, so the instance degrades instead of failing fast. always obtain the resolver in a try-with-resources block, or close it in a finally block, and never hand it to another thread. a resolver a component acquires in …",
   "title": "AEM-PERF-001 UnclosedResourceResolver",
   "url": "/issues/#aem-perf-001"
  },

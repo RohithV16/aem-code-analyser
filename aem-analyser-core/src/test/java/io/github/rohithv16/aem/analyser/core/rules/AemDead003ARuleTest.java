@@ -97,4 +97,66 @@ class AemDead003ARuleTest {
         assertEquals(1, violations.size(), () -> "a dead business service is still dead: " + violations);
         assertEquals("UNUSED_OSGI_SERVICE", violations.get(0).subtype());
     }
+
+    /**
+     * Real code: a scheduler that registers its Sling job in {@code @Activate} and also exposes itself
+     * as a service for the console. Nothing injects it, but it runs on every start — deleting it (what
+     * the finding recommends) would stop scheduled publication.
+     */
+    @Test
+    void immediateSchedulerWithActivateMethodIsNotDead() throws Exception {
+        List<Violation> violations = evaluate("ScheduledPublication", """
+                package com.example;
+                import org.apache.sling.event.jobs.JobManager;
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Component;
+                import org.osgi.service.component.annotations.Reference;
+                @Component(service = ScheduledPublication.class, immediate = true)
+                public class ScheduledPublication {
+                    @Reference
+                    private JobManager jobManager;
+                    @Activate
+                    protected void activate() {
+                        jobManager.createJob("com/example/publish").schedule().cron("0 0 0 * * ?");
+                    }
+                }
+                """);
+
+        assertTrue(violations.isEmpty(),
+                () -> "an immediate component with its own activation entry point is not dead code: "
+                        + violations);
+    }
+
+    /** The twin: immediate activation without a lifecycle method is not an entry point. */
+    @Test
+    void immediateServiceWithoutLifecycleMethodIsStillReported() throws Exception {
+        List<Violation> violations = evaluate("ImmediateHelper", """
+                package com.example;
+                import org.osgi.service.component.annotations.Component;
+                @Component(service = ImmediateHelper.class, immediate = true)
+                public class ImmediateHelper {
+                    public String name() { return "helper"; }
+                }
+                """);
+
+        assertEquals(1, violations.size(), () -> "immediate alone is not an entry point: " + violations);
+    }
+
+    /** The twin: a lifecycle method in a non-immediate component never runs without a consumer. */
+    @Test
+    void nonImmediateServiceWithLifecycleMethodIsStillReported() throws Exception {
+        List<Violation> violations = evaluate("LazyConfigured", """
+                package com.example;
+                import org.osgi.service.component.annotations.Activate;
+                import org.osgi.service.component.annotations.Component;
+                @Component(service = LazyConfigured.class)
+                public class LazyConfigured {
+                    @Activate
+                    protected void activate() { }
+                }
+                """);
+
+        assertEquals(1, violations.size(),
+                () -> "a lazy component with no consumer is never activated: " + violations);
+    }
 }

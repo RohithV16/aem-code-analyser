@@ -309,4 +309,96 @@ class McpServerTest {
     void blankLinesAndNotificationsProduceNoFrames() throws IOException {
         assertEquals("", serve("\n\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"));
     }
+
+    @Test
+    void toolSchemasDeclareEveryRequiredArgumentAndOnlyThose() throws IOException {
+        List<JsonNode> frames = frames(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
+        JsonNode tools = frames.get(0).path("result").path("tools");
+
+        // The handler's contract: explain_rule needs id, explain_finding needs fingerprint; analyse
+        // and list_rules answer with no arguments. A host validates against inputSchema before it
+        // calls, so the advertised required set must equal the enforced one.
+        Set<String> required = new LinkedHashSet<>();
+        for (JsonNode tool : tools) {
+            JsonNode schema = tool.path("inputSchema");
+            assertEquals("object", schema.path("type").asText());
+            JsonNode props = schema.path("properties");
+            assertTrue(props.isObject() && props.size() == 1,
+                    tool.path("name").asText() + " advertises exactly one argument: " + schema);
+            String argument = props.fieldNames().next();
+            // The advertised property is the one the server actually reads: calling with it succeeds.
+            boolean isRequired = schema.path("required").isArray() && schema.path("required").size() > 0;
+            if (isRequired) {
+                required.add(tool.path("name").asText() + ":" + schema.path("required").get(0).asText());
+                assertEquals(List.of(argument), List.of(schema.path("required").get(0).asText()),
+                        "required names an advertised property");
+            } else {
+                assertTrue(schema.path("required").isMissingNode() || schema.path("required").isEmpty(),
+                        tool.path("name").asText() + " must not claim a required argument it enforces lazily");
+            }
+        }
+        assertEquals(Set.of("explain_rule:id", "explain_finding:fingerprint"), required,
+                "the tools that reject a missing argument are the ones that mark it required");
+    }
+
+    @Test
+    void anInvalidRequestIdTypeIsRejectedInsteadOfEchoed() throws IOException {
+        String stdout = serve(String.join("\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":{\"nested\":1},\"method\":\"ping\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":[1,2],\"method\":\"ping\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}"));
+
+        List<JsonNode> frames = frames(stdout);
+        assertEquals(3, frames.size(), stdout);
+        for (int i = 0; i < 2; i++) {
+            assertEquals(McpServer.INVALID_REQUEST, frames.get(i).path("error").path("code").asInt());
+            assertTrue(frames.get(i).path("id").isNull(),
+                    "a response id must be a string, a number or null, never an object or array");
+        }
+        assertEquals(7, frames.get(2).path("id").asInt(), "the session still answers afterwards");
+    }
+
+    @Test
+    void initializeRejectsNonObjectParamsAndANonStringVersion() throws IOException {
+        List<JsonNode> frames = frames(serve(String.join("\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":[1]}",
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":\"2025-06-18\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"initialize\","
+                        + "\"params\":{\"protocolVersion\":123}}")));
+
+        assertEquals(3, frames.size(), frames.toString());
+        for (JsonNode frame : frames) {
+            assertEquals(McpServer.INVALID_PARAMS, frame.path("error").path("code").asInt(), frame.toString());
+        }
+    }
+
+    @Test
+    void aUtf8BomOnTheFirstLineDoesNotBreakTheHandshake() throws IOException {
+        // Windows/editor hosts may start the stream with a BOM; stripping it must not turn the
+        // first request into a parse error, which would lose initialize and every later frame.
+        List<JsonNode> frames = frames(serve("\uFEFF" + initialize(1, "2025-06-18")
+                + "\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"));
+
+        assertEquals(2, frames.size(), "the BOM is framing, not request content");
+        assertEquals("2025-06-18", frames.get(0).path("result").path("protocolVersion").asText());
+        assertEquals(2, frames.get(1).path("id").asInt());
+    }
+
+    @Test
+    void crlfFramingIsAccepted() throws IOException {
+        List<JsonNode> frames = frames(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\r\n"
+                + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\r\n"));
+
+        assertEquals(List.of(1, 2), List.of(frames.get(0).path("id").asInt(), frames.get(1).path("id").asInt()));
+    }
+
+    @Test
+    void aTruncatedFinalFrameIsAnsweredAsAParseErrorNotACrash() throws IOException {
+        List<JsonNode> frames = frames(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+                + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"pin"));
+
+        assertEquals(2, frames.size(), frames.toString());
+        assertEquals(McpServer.PARSE_ERROR, frames.get(1).path("error").path("code").asInt());
+        assertTrue(frames.get(1).path("id").isNull());
+    }
 }

@@ -64,6 +64,7 @@ public final class OSGiComponentNode extends JavaClassNode {
     private final String factoryId;
     private final boolean enabled;
     private final boolean programmaticActivation;
+    private final boolean lifecycleMethod;
 
     public OSGiComponentNode(String fqn,
                              String name,
@@ -156,6 +157,34 @@ public final class OSGiComponentNode extends JavaClassNode {
                              boolean enabled,
                              boolean programmaticActivation,
                              List<ServiceReference> referenceDetails) {
+        this(fqn, name, kind, modifiers, superClass, interfaces, filePath, sourceLocation,
+                configurationPids, configurationPolicy, immediate, immediateExplicitlySet,
+                serviceInterfaces, references, designatedOcdFqn, componentProperties, declaredFields,
+                factoryId, enabled, programmaticActivation, false, referenceDetails);
+    }
+
+    public OSGiComponentNode(String fqn,
+                             String name,
+                             Kind kind,
+                             Set<ModifierKind> modifiers,
+                             String superClass,
+                             Set<String> interfaces,
+                             Path filePath,
+                             SourceLocation sourceLocation,
+                             List<String> configurationPids,
+                             ConfigurationPolicy configurationPolicy,
+                             boolean immediate,
+                             boolean immediateExplicitlySet,
+                             Set<String> serviceInterfaces,
+                             Map<String, String> references,
+                             String designatedOcdFqn,
+                             Set<String> componentProperties,
+                             List<DeclaredField> declaredFields,
+                             String factoryId,
+                             boolean enabled,
+                             boolean programmaticActivation,
+                             boolean lifecycleMethod,
+                             List<ServiceReference> referenceDetails) {
         super(fqn, kind, modifiers, superClass, interfaces, filePath, sourceLocation);
         this.componentClassName = fqn;
         this.name = name;
@@ -172,6 +201,7 @@ public final class OSGiComponentNode extends JavaClassNode {
         this.factoryId = factoryId;
         this.enabled = enabled;
         this.programmaticActivation = programmaticActivation;
+        this.lifecycleMethod = lifecycleMethod;
     }
 
     @Override
@@ -245,5 +275,14 @@ public final class OSGiComponentNode extends JavaClassNode {
 
     public boolean isProgrammaticActivation() {
         return programmaticActivation;
+    }
+
+    /**
+     * True when the class declares an {@code @Activate}, {@code @Modified} or {@code @Deactivate}
+     * method. Such a component has an entry point of its own: an immediate component that registers a
+     * scheduler job or a servlet in its activate method is running even though nothing injects it.
+     */
+    public boolean hasLifecycleMethod() {
+        return lifecycleMethod;
     }
 }

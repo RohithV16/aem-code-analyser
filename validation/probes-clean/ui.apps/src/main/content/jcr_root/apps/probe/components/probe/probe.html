@@ -1,5 +1,10 @@
 <div data-sly-use.model="com.probe.ProbeModel">
   <div class="rich">${properties.text}</div>
   <!-- Clean twin: the page loads the probe.orphan client library, so the category is used. -->
-  <sly data-sly-call="${clientLib.css @ categories='probe.orphan'}"/>
+  <sly data-sly-call="${clientLib.css @ categories='probe.runtime'}"/>
+  <!-- Clean twin of the AEM-SEC-001 positives: an element name and a JSON-LD body are not sinks. -->
+  <div data-sly-element="${item.element.name @ context='unsafe'}">head</div>
+  <script type="application/ld+json">
+  ${schemaModel.schemaJson @ context='unsafe'}
+  </script>
 </div>

@@ -83,7 +83,8 @@ final class ParseCacheCodec {
                         List<String> serviceInterfaces, Map<String, String> references,
                         String designatedOcdFqn, List<String> componentProperties,
                         List<DeclaredFieldDto> declaredFields, List<ServiceReferenceDto> referenceDetails,
-                        String factoryId, boolean enabled, boolean programmaticActivation) {
+                        String factoryId, boolean enabled, boolean programmaticActivation,
+                        boolean lifecycleMethod) {
     }
 
     record DeclaredFieldDto(String name, String typeName, LocationDto location, boolean isStatic) {
@@ -297,7 +298,8 @@ final class ParseCacheCodec {
                         .map(r -> new ServiceReferenceDto(r.name(), r.targetType(), name(r.cardinality()),
                                 locationDto(r.location())))
                         .toList(),
-                node.getFactoryId().orElse(null), node.isEnabled(), node.isProgrammaticActivation());
+                node.getFactoryId().orElse(null), node.isEnabled(), node.isProgrammaticActivation(),
+                node.hasLifecycleMethod());
     }
 
     private static OSGiComponentNode componentNode(ComponentDto dto, Path filePath) {
@@ -319,7 +321,7 @@ final class ParseCacheCodec {
                 dto.immediate(), dto.immediateExplicitlySet(), new LinkedHashSet<>(dto.serviceInterfaces()),
                 new LinkedHashMap<>(dto.references()), dto.designatedOcdFqn(),
                 new LinkedHashSet<>(dto.componentProperties()), fields, dto.factoryId(), dto.enabled(),
-                dto.programmaticActivation(), references);
+                dto.programmaticActivation(), dto.lifecycleMethod(), references);
     }
 
     private static OcdDto ocdDto(OSGiOcdNode node) {
