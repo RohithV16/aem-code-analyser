@@ -67,6 +67,53 @@ class AnalyserCliFailureTest {
         assertFalse(text(run).contains("LinkedHashMap"), text(run));
     }
 
+    /** A scalar rule entry is rejected, but the message must talk about the rule, not top-level keys. */
+    @Test
+    void scalarRuleEntryNamesTheRuleAndTheAcceptedMappingForm(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path config = project.resolve("scalar.yml");
+        Files.writeString(config, "rules:\n  AEM-SEC-001: ERROR\n");
+
+        CliTestSupport.Run run = CliTestSupport.runArgs("--config", config.toString(),
+                project.toString(), "--no-html", "--no-sonar");
+
+        assertEquals(2, run.exitCode(), text(run));
+        assertTrue(run.errors().contains("rule AEM-SEC-001 must be a mapping"), text(run));
+        assertTrue(run.errors().contains("severity: ERROR"), text(run));
+        assertFalse(run.errors().contains("Allowed top-level keys"), text(run));
+        assertFalse(run.errors().contains("unexpected setting 'AEM-SEC-001'"), text(run));
+    }
+
+    /** A typo inside a rule override names the property and the rule that owns it. */
+    @Test
+    void unknownRuleSettingNamesTheRuleNotTheTopLevelKeys(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path config = project.resolve("typo.yml");
+        Files.writeString(config, "rules:\n  AEM-SEC-001:\n    enabledd: false\n");
+
+        CliTestSupport.Run run = CliTestSupport.runArgs("--config", config.toString(),
+                project.toString(), "--no-html", "--no-sonar");
+
+        assertEquals(2, run.exitCode(), text(run));
+        assertTrue(run.errors().contains("unknown setting 'enabledd' for rule AEM-SEC-001"), text(run));
+        assertTrue(run.errors().contains("'enabled' and 'severity'"), text(run));
+        assertFalse(run.errors().contains("Allowed top-level keys"), text(run));
+    }
+
+    /** The mapping form the message recommends is accepted, so the advice is executable. */
+    @Test
+    void theRecommendedRuleMappingFormIsAccepted(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path config = project.resolve("good.yml");
+        Files.writeString(config, "rules:\n  AEM-SEC-001:\n    severity: WARNING\n");
+
+        CliTestSupport.Run run = CliTestSupport.runArgs("--config", config.toString(),
+                project.toString(), "--no-html", "--no-sonar");
+
+        assertEquals(0, run.exitCode(), text(run));
+        assertFalse(run.errors().contains("Could not read configuration"), text(run));
+    }
+
     @Test
     void missingConfigFileNamesTheFile(@TempDir Path project) throws Exception {
         CliTestSupport.writeMinimalProject(project);
