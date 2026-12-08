@@ -408,6 +408,12 @@ def check_cli_reference(pages: list[dict[str, str]]) -> None:
         "the reference must say a retired id's directive still suppresses its replacement")
     assert "<td class=\"mono\">3</td>" in html, "the reference must document exit 3"
 
+    issues_html = Path(str(next(p for p in pages if p["url"] == "/issues/")["path"])) \
+        .read_text(encoding="utf-8")
+    for family in sorted(set(re.findall(r'data-family="([A-Z0-9]+)"', issues_html))):
+        assert f'/issues/#family-{family.lower()}"' in html, (
+            f"the reference's family shortcuts omit {family}")
+
 
 def check_getting_started(pages: list[dict[str, str]]) -> None:
     """The onboarding page quotes a run the build really prints and teaches the real exit codes."""
