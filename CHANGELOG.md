@@ -127,6 +127,39 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **AEM-PERF-004 reads the query as written, not as spelled.** The query text may now live in a
+  `static final` constant, a local `String` or a `+` concatenation of those (a request parameter still
+  records nothing, so no query is invented), and boundedness is a `LIMIT <n>` / `maxResults` clause
+  rather than the substring `limit` — `LIKE '%limit%'` and `[acme:RateLimit]` no longer exempt a query.
+  `Query.setLimit(n)` binds to the query object it is called on: a same-named `Query` in a sibling
+  branch, a limit applied on one path only, or the previous object behind a reassignment no longer
+  marks a different query bounded. A params map built by a helper method records no verdict instead of
+  "unbounded", which is what the rule already documented.
+
+- **AEM-PERF-003 tests for a path restriction, not for the word `where`.** `FROM [nt:base]` (and
+  `element(*, nt:base)`) is now reported unless the query carries `ISDESCENDANTNODE`, `ISCHILDNODE` or
+  a `/jcr:root` anchor — so the rule card's own before/after pair behaves as documented and an
+  unindexed predicate such as `LOWER([jcr:title]) LIKE …` no longer reads as a traversal guard. A
+  path-anchored XPath query that merely mentioned `nt:base` is no longer a false positive.
+
+- **AEM-PERF-001/002 require a close that every path reaches.** A close after an early `return`, after a
+  call chained on a call result (`rr.getResource(p).getName()`), inside a branch, or before a second
+  acquisition into the same variable is no longer accepted: the close must be an unconditional
+  statement of the acquisition's block or sit in the `finally` of a `try` covering it. A close that
+  follows an ordinary call that can throw a checked exception (`rr.commit(); rr.close();`) is still
+  accepted — proving that leaks needs exception-flow analysis the visitor does not have.
+
+- **A same-file cleanup helper counts as a close.** `finally { closeQuietly(resolver); }` and
+  `IOUtils.closeQuietly(resolver)` now release the resolver (and the session adapted from it) when the
+  helper is declared in the same compilation unit and closes the parameter it is handed. A helper in
+  another file or module, or one that does not close the argument, stays a finding.
+
+- **AEM-PERF-002 recognises a resolver owned through `finally`.** `Session session =
+  resolver.adaptTo(Session.class)` is clean when the factory-acquired resolver is closed in a `finally`
+  (directly or through the helper), not only when it is a try-with-resources resource — including the
+  `ResourceResolver resolver = null; … resolver = factory…;` shape. The suggested remedy no longer
+  tells the caller to log out a session the resolver still owns.
+
 - **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
   A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown
   field is user input the run can reject: the message names the baseline file and what is wrong with

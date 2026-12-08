@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.analyser.core.parser.java.visitor;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.ClassExpr;
@@ -31,6 +32,10 @@ public final class ResourceLeakVisitor {
             "getAdministrativeResourceResolver"
     );
 
+    /** Methods that release a resolver or session. */
+    private static final Set<String> RESOLVER_CLOSE_METHODS = Set.of("close");
+    private static final Set<String> SESSION_CLOSE_METHODS = Set.of("close", "logout");
+
     private static final Set<String> SESSION_LOGIN_METHODS = Set.of(
             "loginService",
             "loginAdministrative",
@@ -59,7 +64,9 @@ public final class ResourceLeakVisitor {
                 if (!isInsideTryWithResources(call) && !isDirectlyReturned(call)) {
                     String varName = findAssignedVariableName(call);
                     Node enclosingScope = findEnclosingScope(call);
-                    if (varName == null || enclosingScope == null || (!isClosedInScope(enclosingScope, varName, "close") && !isReturnedFromMethod(enclosingScope, varName))) {
+                    if (varName == null || enclosingScope == null
+                            || (!isReleased(call, varName, RESOLVER_CLOSE_METHODS)
+                                    && !isReturnedFromMethod(enclosingScope, varName))) {
                         int line = call.getRange().map(r -> r.begin.line).orElse(1);
                         int col = call.getRange().map(r -> r.begin.column).orElse(1);
                         leaks.add(new ResourceLeakFinding(
@@ -74,7 +81,9 @@ public final class ResourceLeakVisitor {
                 if (!isInsideTryWithResources(call) && !isDirectlyReturned(call)) {
                     String varName = findAssignedVariableName(call);
                     Node enclosingScope = findEnclosingScope(call);
-                    if (varName == null || enclosingScope == null || (!isClosedInScope(enclosingScope, varName, "logout") && !isClosedInScope(enclosingScope, varName, "close") && !isReturnedFromMethod(enclosingScope, varName))) {
+                    if (varName == null || enclosingScope == null
+                            || (!isReleased(call, varName, SESSION_CLOSE_METHODS)
+                                    && !isReturnedFromMethod(enclosingScope, varName))) {
                         int line = call.getRange().map(r -> r.begin.line).orElse(1);
                         int col = call.getRange().map(r -> r.begin.column).orElse(1);
                         leaks.add(new ResourceLeakFinding(
@@ -93,10 +102,13 @@ public final class ResourceLeakVisitor {
                     if (sessionType) {
                     if (!isInsideTryWithResources(call) && !isDirectlyReturned(call)
                             && !isScopeManagedByTryWithResources(call)
-                            && !isBorrowedReceiver(call, factoryReceivers)) {
+                            && !isBorrowedReceiver(call, factoryReceivers)
+                            && !isReceiverReleased(call, factoryReceivers)) {
                         String varName = findAssignedVariableName(call);
                         Node enclosingScope = findEnclosingScope(call);
-                        if (varName == null || enclosingScope == null || (!isClosedInScope(enclosingScope, varName, "logout") && !isClosedInScope(enclosingScope, varName, "close") && !isReturnedFromMethod(enclosingScope, varName))) {
+                        if (varName == null || enclosingScope == null
+                                || (!isReleased(call, varName, SESSION_CLOSE_METHODS)
+                                        && !isReturnedFromMethod(enclosingScope, varName))) {
                             int line = call.getRange().map(r -> r.begin.line).orElse(1);
                             int col = call.getRange().map(r -> r.begin.column).orElse(1);
                             leaks.add(new ResourceLeakFinding(
@@ -142,12 +154,15 @@ public final class ResourceLeakVisitor {
         int col = call.getRange().map(r -> r.begin.column).orElse(1);
         Expression first = call.getArgument(0);
 
-        if (first instanceof StringLiteralExpr strExpr) {
-            String query = strExpr.getValue();
-            String lang = call.getArguments().size() > 1 && call.getArgument(1) instanceof StringLiteralExpr l
-                    ? l.getValue() : "JCR-SQL2";
+        // The query text need not be inline: a static final constant or a local String variable is the
+        // idiomatic form for a statement longer than a screen line, and it is still the query. Fold
+        // what this file can read; anything else (a method call, a request parameter) records nothing.
+        String query = stringValue(first);
+        if (query != null) {
+            String lang = call.getArguments().size() > 1 ? stringValue(call.getArgument(1)) : null;
             boolean bounded = hasLiteralLimit(query) || hasSetLimitCall(call);
-            traversals.add(new QueryTraversalFinding(filePath, line, col, query, lang, bounded));
+            traversals.add(new QueryTraversalFinding(filePath, line, col, query,
+                    lang != null ? lang : "JCR-SQL2", bounded));
             return;
         }
 
@@ -164,17 +179,158 @@ public final class ResourceLeakVisitor {
         }
     }
 
-    /** The {@code LIMIT} / {@code maxResults} clause the rule always recognised in the literal. */
+    /**
+     * The compile-time text a query argument folds to, or {@code null} when this file cannot read it.
+     * Folds a literal, a text block, a {@code +} concatenation of those, and a name that resolves to a
+     * local variable or a {@code final} field whose initializer folds the same way. A reassigned local,
+     * a method call or a request parameter does not fold: guessing there would invent a query.
+     */
+    private String stringValue(Expression expression) {
+        return stringValue(expression, new HashSet<>());
+    }
+
+    private String stringValue(Expression expression, Set<String> seen) {
+        if (expression instanceof StringLiteralExpr literal) {
+            return literal.getValue();
+        }
+        if (expression instanceof com.github.javaparser.ast.expr.TextBlockLiteralExpr block) {
+            return block.getValue();
+        }
+        if (expression instanceof com.github.javaparser.ast.expr.EnclosedExpr enclosed) {
+            return stringValue(enclosed.getInner(), seen);
+        }
+        if (expression instanceof com.github.javaparser.ast.expr.BinaryExpr binary
+                && binary.getOperator() == com.github.javaparser.ast.expr.BinaryExpr.Operator.PLUS) {
+            String left = stringValue(binary.getLeft(), seen);
+            String right = stringValue(binary.getRight(), seen);
+            return left != null && right != null ? left + right : null;
+        }
+        boolean qualified = expression instanceof com.github.javaparser.ast.expr.FieldAccessExpr;
+        String name;
+        if (expression instanceof com.github.javaparser.ast.expr.NameExpr nameExpr) {
+            name = nameExpr.getNameAsString();
+        } else if (expression instanceof com.github.javaparser.ast.expr.FieldAccessExpr fieldAccess) {
+            name = fieldAccess.getNameAsString();
+        } else {
+            return null;
+        }
+        if (!seen.add(name)) {
+            return null;
+        }
+        for (VariableDeclarator declarator : stringDeclarators(name, !qualified, expression)) {
+            String value = declarator.getInitializer()
+                    .map(initializer -> stringValue(initializer, seen))
+                    .orElse(null);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Declarators that may hold the named string: a local in the enclosing method for a bare name, a
+     * {@code final} or {@code static} field for a qualified one.
+     */
+    private List<VariableDeclarator> stringDeclarators(String name, boolean locals, Node context) {
+        List<VariableDeclarator> declarators = new ArrayList<>();
+        MethodDeclaration method = findEnclosingMethod(context);
+        if (locals && method != null && !isReassigned(name, method)) {
+            method.findAll(VariableDeclarator.class).stream()
+                    .filter(declarator -> declarator.getNameAsString().equals(name))
+                    .filter(declarator -> declarator.getInitializer().isPresent())
+                    .forEach(declarators::add);
+        }
+        context.findCompilationUnit().ifPresent(cu -> cu.findAll(VariableDeclarator.class).stream()
+                .filter(declarator -> declarator.getNameAsString().equals(name))
+                .filter(declarator -> declarator.getInitializer().isPresent())
+                .filter(declarator -> declarator.findAncestor(
+                                com.github.javaparser.ast.body.FieldDeclaration.class)
+                        .map(field -> field.isFinal() || field.isStatic())
+                        .orElse(false))
+                .forEach(declarators::add));
+        return declarators;
+    }
+
+    /** True when the method assigns the name after its declaration, so its initializer is not the value. */
+    private static boolean isReassigned(String name, MethodDeclaration method) {
+        return method.findAll(com.github.javaparser.ast.expr.AssignExpr.class).stream()
+                .anyMatch(assign -> assign.getTarget().toString().equals(name));
+    }
+
+    /**
+     * The {@code LIMIT} / {@code maxResults} clause, matched as a clause rather than as a word.
+     *
+     * <p>A statement is bounded when it carries a real limit clause — {@code LIMIT 50},
+     * {@code LIMIT $n} (JCR-SQL2) or {@code maxResults …} (XPath). Quoted values and bracketed
+     * property/nodetype names are stripped first, so {@code LIKE '%limit%'} and
+     * {@code [acme:RateLimit]} are not read as clauses: they mention the word, they do not limit the
+     * result set.
+     */
     private static boolean hasLiteralLimit(String query) {
-        String lower = query.toLowerCase(Locale.ROOT);
-        return lower.contains("limit") || lower.contains("maxresults");
+        String stripped = stripLiteralRegions(query);
+        return LIMIT_CLAUSE.matcher(stripped).find() || MAX_RESULTS_CLAUSE.matcher(stripped).find();
+    }
+
+    /** JCR-SQL2 {@code LIMIT <n>} / {@code LIMIT $bind}. */
+    private static final java.util.regex.Pattern LIMIT_CLAUSE =
+            java.util.regex.Pattern.compile("(?i)\\blimit\\s+(\\d+|\\$)");
+
+    /** XPath {@code (maxResults <n>)} option. */
+    private static final java.util.regex.Pattern MAX_RESULTS_CLAUSE =
+            java.util.regex.Pattern.compile("(?i)\\bmaxresults\\b");
+
+    /**
+     * Blanks the contents of quoted string literals ({@code '…'}, with {@code ''} escapes) and of
+     * bracketed names ({@code [ … ]}), keeping the statement's clause words intact.
+     */
+    private static String stripLiteralRegions(String query) {
+        StringBuilder out = new StringBuilder(query.length());
+        boolean inString = false;
+        boolean inBracket = false;
+        for (int i = 0; i < query.length(); i++) {
+            char c = query.charAt(i);
+            if (inString) {
+                if (c == '\'') {
+                    if (i + 1 < query.length() && query.charAt(i + 1) == '\'') {
+                        i++; // '' is an escaped quote inside the literal
+                        continue;
+                    }
+                    inString = false;
+                    out.append('\'');
+                }
+                continue;
+            }
+            if (inBracket) {
+                if (c == ']') {
+                    inBracket = false;
+                }
+                continue;
+            }
+            if (c == '\'') {
+                inString = true;
+                out.append('\'');
+                continue;
+            }
+            if (c == '[') {
+                inBracket = true;
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     /**
      * {@code Query.setLimit(n)} in either documented form: chained onto the creating call
-     * ({@code createQuery(sql, lang).setLimit(50)}) or on the variable it was assigned to. Only a
-     * positive, resolvable value counts; {@code setLimit(0)} removes the limit per the JCR spec, and a
-     * value this file cannot resolve is not proof.
+     * ({@code createQuery(sql, lang).setLimit(50)}) or on the variable it was assigned to.
+     *
+     * <p>The limit is tied to the query object, not to the name: an assigned {@code setLimit} counts
+     * only when it sits in the same block as the {@code createQuery} that binds that name, after it,
+     * and before any reassignment of the name. A same-named {@code Query} in a sibling branch, or the
+     * previous object a reused name pointed at, therefore cannot bound this query. Only a positive,
+     * resolvable value counts; {@code setLimit(0)} removes the limit per the JCR spec, and a value
+     * this file cannot resolve is not proof.
      */
     private boolean hasSetLimitCall(MethodCallExpr createQuery) {
         Node current = createQuery;
@@ -188,18 +344,70 @@ public final class ResourceLeakVisitor {
             current = parent;
         }
         String variable = findAssignedVariableName(createQuery);
-        Node scope = findEnclosingScope(createQuery);
-        if (variable == null || scope == null) {
+        Node binding = findBinding(createQuery);
+        if (variable == null || binding == null) {
             return false;
         }
-        for (MethodCallExpr call : scope.findAll(MethodCallExpr.class)) {
-            if (call.getNameAsString().equals("setLimit") && call.getArguments().size() == 1
-                    && call.getScope().map(scopeExpr -> scopeExpr.toString().equals(variable)).orElse(false)
-                    && isPositiveLimit(call.getArgument(0))) {
-                return true;
+        com.github.javaparser.ast.stmt.BlockStmt block =
+                binding.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).orElse(null);
+        if (block == null) {
+            return false;
+        }
+        for (MethodCallExpr call : block.findAll(MethodCallExpr.class)) {
+            if (!call.getNameAsString().equals("setLimit") || call.getArguments().size() != 1
+                    || !isPositiveLimit(call.getArgument(0))) {
+                continue;
             }
+            if (!call.getScope().map(scopeExpr -> scopeExpr.toString().equals(variable)).orElse(false)) {
+                continue;
+            }
+            // Same block as the binding: a limit inside a branch of it is not a guarantee either.
+            if (!call.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).map(block::equals).orElse(false)) {
+                continue;
+            }
+            if (!isAfter(call, createQuery)) {
+                continue; // set before this query existed: it belongs to a previous object
+            }
+            if (isReassignedBetween(variable, createQuery, call, binding)) {
+                continue; // the name pointed at another Query by the time this limit was set
+            }
+            return true;
         }
         return false;
+    }
+
+    /** The declarator or assignment that binds this call's result to a variable. */
+    private static Node findBinding(Node node) {
+        Node current = node;
+        while (current != null) {
+            if (current instanceof VariableDeclarator || current instanceof com.github.javaparser.ast.expr.AssignExpr) {
+                return current;
+            }
+            current = current.getParentNode().orElse(null);
+        }
+        return null;
+    }
+
+    /** True when {@code later} starts after {@code earlier} in the source. */
+    private static boolean isAfter(Node later, Node earlier) {
+        long laterPosition = position(later);
+        return laterPosition >= 0 && laterPosition > position(earlier);
+    }
+
+    private static long position(Node node) {
+        return node.getRange().map(range -> ((long) range.begin.line << 20) | range.begin.column).orElse(-1L);
+    }
+
+    /** True when the name is assigned to a different object between these two nodes. */
+    private static boolean isReassignedBetween(String name, Node from, Node to, Node binding) {
+        List<com.github.javaparser.ast.expr.AssignExpr> assignments = binding
+                .findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class)
+                .map(block -> block.findAll(com.github.javaparser.ast.expr.AssignExpr.class))
+                .orElse(List.of());
+        return assignments.stream()
+                .filter(assign -> assign != binding)
+                .filter(assign -> assign.getTarget().toString().equals(name))
+                .anyMatch(assign -> isAfter(assign, from) && !isAfter(assign, to));
     }
 
     /** True when the expression folds to an integer greater than zero. */
@@ -269,9 +477,14 @@ public final class ResourceLeakVisitor {
 
     /**
      * Whether the Query Builder params prove a limit: a {@code p.limit} key in the map literal, or a
-     * {@code put("p.limit", …)} on the local map variable. {@code null} when the map cannot be inspected
-     * (a helper method, a field, a method parameter), which the caller treats as "unknown", not
-     * "unbounded".
+     * {@code put("p.limit", …)} on the local map variable.
+     *
+     * @return {@code TRUE} when a {@code p.limit} with an enabling value was read; {@code FALSE} when
+     *         every part of the map was read and none set one; {@code null} when part of the map is
+     *         opaque here (built by a helper method, a method parameter, a field this file cannot
+     *         see), which the caller records as "unknown" rather than as a verdict. Reading a
+     *         {@code new HashMap<>()} plus every {@code put} on it reads the whole map; a call to a
+     *         method that returns one does not, so "no p.limit found" there is not evidence.
      */
     private Boolean paramsBounded(Expression params, MethodCallExpr site) {
         List<Expression> sources = new ArrayList<>();
@@ -288,6 +501,9 @@ public final class ResourceLeakVisitor {
         } else {
             return null;
         }
+        if (sources.isEmpty()) {
+            return null; // declared without an initializer: nothing in this file says what it holds
+        }
         Node method = findEnclosingMethod(site);
         if (mapVariable != null && method != null) {
             String variable = mapVariable;
@@ -296,26 +512,36 @@ public final class ResourceLeakVisitor {
                     .filter(call -> call.getScope().map(scope -> scope.toString().equals(variable)).orElse(false))
                     .forEach(sources::add);
         }
+        boolean readWholeMap = true;
         for (Expression source : sources) {
             Boolean limit = limitSetting(source);
             if (Boolean.TRUE.equals(limit)) {
                 return true;
             }
+            if (limit == null) {
+                readWholeMap = false;
+            }
         }
-        return false;
+        return readWholeMap ? Boolean.FALSE : null;
     }
 
     /**
-     * Whether one params-map expression sets {@code p.limit}. {@code put(key, value)} and
-     * {@code Map.of(k, v, …)} are inspected; {@code p.limit = -1} is Query Builder's "no limit".
+     * What one params-map expression says about {@code p.limit}. {@code put(key, value)},
+     * {@code Map.of(k, v, …)} and an empty map container are read: {@code TRUE} for an enabling
+     * {@code p.limit}, {@code FALSE} for a map that was read and does not set one ({@code p.limit = -1}
+     * is Query Builder's "no limit"). {@code null} for anything this method cannot read — notably a
+     * helper call that builds the map.
      */
     private static Boolean limitSetting(Expression source) {
+        if (source instanceof com.github.javaparser.ast.expr.ObjectCreationExpr) {
+            return Boolean.FALSE; // new HashMap<>(): an empty map, no limit in it
+        }
         if (!(source instanceof MethodCallExpr call)) {
             return null;
         }
         if (call.getNameAsString().equals("put") && call.getArguments().size() >= 2) {
             if (!isLimitKey(call.getArgument(0))) {
-                return null;
+                return Boolean.FALSE;
             }
             return !isDisabledLimit(call.getArgument(1));
         }
@@ -325,6 +551,7 @@ public final class ResourceLeakVisitor {
                     return !isDisabledLimit(call.getArgument(i + 1));
                 }
             }
+            return Boolean.FALSE;
         }
         return null;
     }
@@ -528,16 +755,288 @@ public final class ResourceLeakVisitor {
         return null;
     }
 
-    private boolean isClosedInScope(Node scope, String varName, String closeMethod) {
-        for (MethodCallExpr call : scope.findAll(MethodCallExpr.class)) {
-            if (call.getNameAsString().equals(closeMethod)) {
-                var scopeExpr = call.getScope();
-                if (scopeExpr.isPresent() && scopeExpr.get().toString().equals(varName)) {
-                    return true;
-                }
+    /**
+     * True when every path from this acquisition to the method's exit releases the object.
+     *
+     * <p>A close anywhere in the method is not enough: it has to be reached from the acquisition and
+     * it has to run when the work in between throws or returns early. Two shapes qualify:
+     * <ol>
+     *   <li>a {@code close}/{@code logout} (or a same-file helper that closes its argument, e.g.
+     *       {@code closeQuietly(rr)}) in the {@code finally} of a {@code try} around the acquisition or
+     *       directly after it;</li>
+     *   <li>a close in the same block as the acquisition, after it, with no {@code return},
+     *       {@code throw}, {@code break} or {@code continue} between them and no call chained on a
+     *       call result ({@code rr.getResource(p).getName()}), which can fail before the close runs.</li>
+     * </ol>
+     * A close inside a branch of that block does not qualify: it runs on one path only. A checked
+     * exception from an ordinary intervening call is still treated as released: proving it leaks needs
+     * exception-flow analysis this visitor does not have, and flagging every
+     * {@code rr.commit(); rr.close();} would drown the finding that matters.
+     */
+    private boolean isReleased(Node acquisition, String varName, Set<String> closeMethods) {
+        if (varName == null) {
+            return false;
+        }
+        MethodDeclaration method = findEnclosingMethod(acquisition);
+        if (method == null) {
+            return false;
+        }
+        for (MethodCallExpr call : method.findAll(MethodCallExpr.class)) {
+            if (!releases(call, varName, closeMethods)) {
+                continue;
+            }
+            if (!isAfter(call, acquisition)) {
+                continue; // a close before the acquisition releases some other object
+            }
+            if (guaranteesRelease(call, acquisition)) {
+                return true;
             }
         }
         return false;
+    }
+
+    /** True when this call releases the named variable: {@code var.close()}, or a helper closing it. */
+    private boolean releases(MethodCallExpr call, String varName, Set<String> closeMethods) {
+        if (closeMethods.contains(call.getNameAsString()) && call.getArguments().isEmpty()
+                && call.getScope().map(scope -> scope.toString().equals(varName)).orElse(false)) {
+            return true;
+        }
+        return closesViaHelper(call, varName, closeMethods);
+    }
+
+    /**
+     * True when the call hands the variable to a method that closes it. Narrow on purpose: the helper
+     * must be declared in this compilation unit and close the parameter it receives at that position,
+     * or be commons-io's {@code IOUtils.closeQuietly(resource)}. A helper in another module is not
+     * proof of anything, and guessing would hide a real leak.
+     */
+    private boolean closesViaHelper(MethodCallExpr call, String varName, Set<String> closeMethods) {
+        List<Expression> arguments = call.getArguments();
+        int position = -1;
+        for (int i = 0; i < arguments.size(); i++) {
+            if (arguments.get(i) instanceof com.github.javaparser.ast.expr.NameExpr name
+                    && name.getNameAsString().equals(varName)) {
+                position = i;
+                break;
+            }
+        }
+        if (position < 0) {
+            return false;
+        }
+        String name = call.getNameAsString();
+        if (name.equals("closeQuietly") && call.getScope()
+                .map(scope -> scope.toString().endsWith("IOUtils")).orElse(false)) {
+            return true; // commons-io: closes and swallows the exception
+        }
+        MethodDeclaration helper = findHelperDeclaration(call, name, arguments.size());
+        if (helper == null || helper.getParameters().size() <= position) {
+            return false;
+        }
+        String parameter = helper.getParameters().get(position).getNameAsString();
+        return helper.findAll(MethodCallExpr.class).stream()
+                .anyMatch(inner -> closeMethods.contains(inner.getNameAsString())
+                        && inner.getArguments().isEmpty()
+                        && inner.getScope().map(scope -> scope.toString().equals(parameter)).orElse(false));
+    }
+
+    private static MethodDeclaration findHelperDeclaration(MethodCallExpr call, String name, int arity) {
+        return call.findCompilationUnit()
+                .flatMap(cu -> cu.findAll(MethodDeclaration.class).stream()
+                        .filter(method -> method.getNameAsString().equals(name)
+                                && method.getParameters().size() == arity)
+                        .reduce((first, second) -> first))
+                .orElse(null);
+    }
+
+    /**
+     * True when the close runs on every path that leaves the acquisition: in a {@code finally} that
+     * covers it, or as a tail statement of its block with nothing between that can exit or fail.
+     */
+    private static boolean guaranteesRelease(MethodCallExpr close, Node acquisition) {
+        for (TryStmt tryStmt : coveringTries(acquisition)) {
+            if (tryStmt.getFinallyBlock().map(block -> block.isAncestorOf(close)).orElse(false)) {
+                return true;
+            }
+        }
+        return isTailOfSameBlock(close, acquisition);
+    }
+
+    /**
+     * The {@code try} statements whose {@code finally} would run for this acquisition: the ones it sits
+     * inside, and a {@code try} written directly after it in the same block (the common
+     * acquire-then-try/finally idiom).
+     */
+    private static List<TryStmt> coveringTries(Node acquisition) {
+        List<TryStmt> tries = new ArrayList<>();
+        Node current = acquisition;
+        while (current != null) {
+            if (current instanceof TryStmt tryStmt) {
+                tries.add(tryStmt);
+            }
+            current = current.getParentNode().orElse(null);
+        }
+        com.github.javaparser.ast.stmt.BlockStmt block =
+                acquisition.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).orElse(null);
+        com.github.javaparser.ast.stmt.Statement statement = block == null ? null : directStatement(acquisition, block);
+        if (block != null && statement != null) {
+            NodeList<com.github.javaparser.ast.stmt.Statement> statements = block.getStatements();
+            int index = statements.indexOf(statement);
+            for (int i = index + 1; i < statements.size(); i++) {
+                if (statements.get(i) instanceof TryStmt tryStmt) {
+                    tries.add(tryStmt);
+                }
+            }
+        }
+        return tries;
+    }
+
+    /** The close is an unconditional tail statement of the acquisition's own block. */
+    private static boolean isTailOfSameBlock(MethodCallExpr close, Node acquisition) {
+        com.github.javaparser.ast.stmt.BlockStmt block =
+                acquisition.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).orElse(null);
+        if (block == null) {
+            return false;
+        }
+        com.github.javaparser.ast.stmt.Statement from = directStatement(acquisition, block);
+        com.github.javaparser.ast.stmt.Statement to = directStatement(close, block);
+        if (from == null || to == null) {
+            return false; // one of them sits inside a branch: not the same path
+        }
+        NodeList<com.github.javaparser.ast.stmt.Statement> statements = block.getStatements();
+        int fromIndex = statements.indexOf(from);
+        int toIndex = statements.indexOf(to);
+        if (fromIndex < 0 || toIndex <= fromIndex) {
+            return false;
+        }
+        for (int i = fromIndex + 1; i < toIndex; i++) {
+            com.github.javaparser.ast.stmt.Statement statement = statements.get(i);
+            if (exitsEarly(statement) || callsIntoResult(statement)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The statement of {@code block} that contains {@code node}, or null when it is nested in a branch
+     * of that block (an {@code if}/{@code loop}/{@code try}/lambda runs on a path of its own).
+     */
+    private static com.github.javaparser.ast.stmt.Statement directStatement(Node node,
+                                                                          com.github.javaparser.ast.stmt.BlockStmt block) {
+        Node current = node;
+        while (current != null) {
+            Node parent = current.getParentNode().orElse(null);
+            if (parent == null) {
+                return null;
+            }
+            if (parent == block) {
+                return current instanceof com.github.javaparser.ast.stmt.Statement statement ? statement : null;
+            }
+            if (parent instanceof com.github.javaparser.ast.stmt.IfStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.ForStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.ForEachStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.WhileStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.DoStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.SwitchStmt
+                    || parent instanceof TryStmt
+                    || parent instanceof com.github.javaparser.ast.expr.LambdaExpr
+                    || parent instanceof com.github.javaparser.ast.stmt.CatchClause) {
+                return null;
+            }
+            current = parent;
+        }
+        return null;
+    }
+
+    /** True when the statement leaves the method (or the loop) before the close could run. */
+    private static boolean exitsEarly(com.github.javaparser.ast.stmt.Statement statement) {
+        return statement.findAll(com.github.javaparser.ast.stmt.ReturnStmt.class).stream()
+                .anyMatch(node -> !inNestedCallable(node, statement))
+                || statement.findAll(com.github.javaparser.ast.stmt.ThrowStmt.class).stream()
+                .anyMatch(node -> !inNestedCallable(node, statement))
+                || !statement.findAll(com.github.javaparser.ast.stmt.BreakStmt.class).isEmpty()
+                || !statement.findAll(com.github.javaparser.ast.stmt.ContinueStmt.class).isEmpty();
+    }
+
+    /** True when the statement calls a method on the result of another call, which can fail first. */
+    private static boolean callsIntoResult(com.github.javaparser.ast.stmt.Statement statement) {
+        return statement.findAll(MethodCallExpr.class).stream()
+                .anyMatch(call -> call.getScope().filter(Expression::isMethodCallExpr).isPresent());
+    }
+
+    /** True when the node exits a lambda nested in the statement rather than the enclosing method. */
+    private static boolean inNestedCallable(Node node, com.github.javaparser.ast.stmt.Statement boundary) {
+        Node current = node;
+        while (current != null && current != boundary) {
+            if (current instanceof com.github.javaparser.ast.expr.LambdaExpr) {
+                return true;
+            }
+            current = current.getParentNode().orElse(null);
+        }
+        return false;
+    }
+
+    /**
+     * True when the receiver of an {@code adaptTo(Session.class)} is a resolver this method owns and
+     * releases. Closing the owning resolver releases the adapted session, so that is not a leak — the
+     * same ownership test PERF-001 applies to the resolver, so the two rules cannot disagree.
+     */
+    private boolean isReceiverReleased(MethodCallExpr adaptTo, Set<String> factoryReceivers) {
+        Expression scope = adaptTo.getScope().orElse(null);
+        if (scope == null || !scope.isNameExpr()) {
+            return false;
+        }
+        String receiver = scope.asNameExpr().getNameAsString();
+        if (!isOwnedReceiver(receiver, adaptTo, factoryReceivers)) {
+            return false;
+        }
+        return isReleased(adaptTo, receiver, RESOLVER_CLOSE_METHODS);
+    }
+
+    /** A local resolver this method acquired from a factory, as opposed to a borrowed one. */
+    private boolean isOwnedReceiver(String receiver, Node context, Set<String> factoryReceivers) {
+        MethodDeclaration method = findEnclosingMethod(context);
+        if (method == null) {
+            return false;
+        }
+        Expression value = latestValueBefore(receiver, context, method);
+        return value instanceof MethodCallExpr acquisition
+                && isResourceResolverFactoryCall(acquisition, acquisition.getNameAsString(), factoryReceivers);
+    }
+
+    /**
+     * The expression that last gave the name its value before this point — an initializer or an
+     * assignment. A bare {@code null} placeholder is skipped: the resolver declared
+     * {@code ResourceResolver resolver = null;} is acquired later, usually inside the {@code try}.
+     */
+    private static Expression latestValueBefore(String name, Node context, MethodDeclaration method) {
+        long limit = position(context);
+        Expression latest = null;
+        long latestPosition = -1;
+        for (VariableDeclarator declarator : method.findAll(VariableDeclarator.class)) {
+            if (!declarator.getNameAsString().equals(name) || declarator.getInitializer().isEmpty()) {
+                continue;
+            }
+            Expression value = declarator.getInitializer().get();
+            long at = position(declarator);
+            if (value.isNullLiteralExpr() || at > limit || at <= latestPosition) {
+                continue;
+            }
+            latestPosition = at;
+            latest = value;
+        }
+        for (com.github.javaparser.ast.expr.AssignExpr assign : method.findAll(com.github.javaparser.ast.expr.AssignExpr.class)) {
+            if (!assign.getTarget().toString().equals(name) || assign.getValue().isNullLiteralExpr()) {
+                continue;
+            }
+            long at = position(assign);
+            if (at > limit || at <= latestPosition) {
+                continue;
+            }
+            latestPosition = at;
+            latest = assign.getValue();
+        }
+        return latest;
     }
 
     private boolean isDirectlyReturned(Node node) {
