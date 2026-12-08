@@ -77,6 +77,7 @@ tr:hover { background: #f8fafc; }
 .pill-warning { background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-border); }
 .pill-info { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
 
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .code-loc { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.8125rem; color: #0284c7; }
 .snippet { background: #0f172a; color: #e2e8f0; padding: 0.75rem; border-radius: 6px; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.75rem; line-height: 1.45; margin-top: 0.5rem; white-space: pre; }
 details summary { cursor: pointer; color: #0284c7; font-size: 0.8125rem; }
@@ -112,8 +113,8 @@ th[aria-sort="descending"] .sort-indicator::after { content: " ▼"; font-size: 
 tr.group-row td { background: #eef2f7; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.03em; color: #334155; padding: 0.5rem 1rem; text-transform: uppercase; }
 .group-count { display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 9999px; background: #cbd5e1; color: #0f172a; font-size: 0.6875rem; }
 tr:target { outline: 2px solid var(--accent); outline-offset: -2px; }
-.permalink { text-decoration: none; color: var(--text-secondary); margin-left: 0.35rem; opacity: 0.55; font-size: 0.75rem; }
-.permalink:hover, .permalink:focus { opacity: 1; color: var(--accent); }
+.permalink { text-decoration: none; color: var(--text-secondary); margin-left: 0.35rem; font-size: 0.75rem; }
+.permalink:hover, .permalink:focus { color: var(--accent); text-decoration: underline; }
 .noscript-note { background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning); padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.875rem; }
 .empty-state { padding: 1.5rem; text-align: center; color: var(--text-secondary); font-size: 0.875rem; }
 .note { padding: 1rem 1.5rem; color: var(--text-secondary); font-size: 0.8125rem; border-bottom: 1px solid var(--border); background: #fafafa; }
@@ -160,6 +161,9 @@ tr:target { outline: 2px solid var(--accent); outline-offset: -2px; }
     .toolbar { padding: 1rem; }
     .nav-tabs { flex-wrap: wrap; }
     .result-count { margin-left: 0; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    * { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
 }
 @media print {
     body { background: #fff; color: #000; padding: 0; }
@@ -218,12 +222,12 @@ footer { text-align: center; color: var(--text-secondary); font-size: 0.8125rem;
   </div>
 </div>
 <div class="nav-tabs" role="tablist" aria-label="Report sections">
-  <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-violations" id="tabbtn-violations" data-tab="tab-violations">Violations Explorer (10)</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-overview" id="tabbtn-overview" data-tab="tab-overview">Overview & Topology</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-health" id="tabbtn-health" data-tab="tab-health">Run Health (0)</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-duplication" id="tabbtn-duplication" data-tab="tab-duplication">Duplication Breakdown</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-coverage" id="tabbtn-coverage" data-tab="tab-coverage">Test Coverage</button>
-  <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-autofix" id="tabbtn-autofix" data-tab="tab-autofix">Auto-Fix (--fix)</button>
+  <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-violations" id="tabbtn-violations" data-tab="tab-violations">Violations Explorer (10)</button>
+  <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-overview" id="tabbtn-overview" data-tab="tab-overview">Overview & Topology</button>
+  <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-health" id="tabbtn-health" data-tab="tab-health">Run Health (0)</button>
+  <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-duplication" id="tabbtn-duplication" data-tab="tab-duplication">Duplication Breakdown</button>
+  <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-coverage" id="tabbtn-coverage" data-tab="tab-coverage">Test Coverage</button>
+  <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-autofix" id="tabbtn-autofix" data-tab="tab-autofix">Auto-Fix (--fix)</button>
 </div>
 <div id="tab-violations" class="tab-content active" role="tabpanel" aria-labelledby="tabbtn-violations">
 <div class="section">
@@ -232,16 +236,16 @@ footer { text-align: center; color: var(--text-secondary); font-size: 0.8125rem;
   </div>
   <div class="toolbar" role="toolbar" aria-label="Finding filters">
     <input type="text" id="searchInput" class="search-box" placeholder="Search by file, rule, message, or keyword..." aria-label="Search findings">
-    <button class="filter-btn active" data-filter="all">All</button>
-    <button class="filter-btn" data-filter="ERROR">Errors Only</button>
-    <button class="filter-btn" data-filter="WARNING">Warnings Only</button>
-    <button class="filter-btn" data-filter="INFO">Info Only</button>
-    <button class="filter-btn" data-category="PERF">Session Leaks (0)</button>
-    <button class="filter-btn" data-category="CLOUD">Cloud Service (1)</button>
-    <button class="filter-btn" data-category="SEC">Security (1)</button>
-    <button class="filter-btn" data-category="DEAD">Dead Code (3)</button>
-    <button class="filter-btn" data-category="DUP">Duplicates (2)</button>
-    <button class="filter-btn" data-category="SONAR">Sonar Java (0)</button>
+    <button type="button" class="filter-btn active" data-filter="all">All</button>
+    <button type="button" class="filter-btn" data-filter="ERROR">Errors Only</button>
+    <button type="button" class="filter-btn" data-filter="WARNING">Warnings Only</button>
+    <button type="button" class="filter-btn" data-filter="INFO">Info Only</button>
+    <button type="button" class="filter-btn" data-category="PERF">Session Leaks (0)</button>
+    <button type="button" class="filter-btn" data-category="CLOUD">Cloud Service (1)</button>
+    <button type="button" class="filter-btn" data-category="SEC">Security (1)</button>
+    <button type="button" class="filter-btn" data-category="DEAD">Dead Code (3)</button>
+    <button type="button" class="filter-btn" data-category="DUP">Duplicates (2)</button>
+    <button type="button" class="filter-btn" data-category="SONAR">Sonar Java (0)</button>
     <label for="groupBy">Group by
       <select id="groupBy">
         <option value="none">None</option>
@@ -258,11 +262,12 @@ footer { text-align: center; color: var(--text-secondary); font-size: 0.8125rem;
   </div>
   <div style="overflow-x:auto;">
     <table id="violationsTable">
+      <caption class="sr-only">Active findings, sortable by severity, rule and file location</caption>
       <thead>
         <tr>
-          <th scope="col" class="sortable" data-sort="severity" tabindex="0" style="width:110px;">Severity <span class="sort-indicator"></span></th>
-          <th scope="col" class="sortable" data-sort="rule" tabindex="0" style="width:160px;">Rule <span class="sort-indicator"></span></th>
-          <th scope="col" class="sortable" data-sort="path" tabindex="0">File Location <span class="sort-indicator"></span></th>
+          <th scope="col" class="sortable" data-sort="severity" tabindex="0" aria-sort="ascending" style="width:110px;">Severity <span class="sort-indicator"></span></th>
+          <th scope="col" class="sortable" data-sort="rule" tabindex="0" aria-sort="none" style="width:160px;">Rule <span class="sort-indicator"></span></th>
+          <th scope="col" class="sortable" data-sort="path" tabindex="0" aria-sort="none">File Location <span class="sort-indicator"></span></th>
           <th scope="col" data-sort="line">Issue & Remediation</th>
         </tr>
       </thead>
@@ -431,6 +436,7 @@ footer { text-align: center; color: var(--text-secondary); font-size: 0.8125rem;
   </div>
   <div style="overflow-x:auto;">
     <table>
+      <caption class="sr-only">PMD CPD duplication breakdown</caption>
       <thead>
         <tr>
           <th>Class Name</th>

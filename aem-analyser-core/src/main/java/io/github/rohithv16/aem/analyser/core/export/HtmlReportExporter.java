@@ -346,7 +346,7 @@ public final class HtmlReportExporter implements ReportExporter {
 
     private void tab(StringBuilder sb, String id, String label, boolean active) {
         sb.append("  <button class=\"tab").append(active ? " is-active" : "")
-                .append("\" id=\"tabbtn-").append(id.substring(4)).append("\" role=\"tab\" data-tab=\"")
+                .append("\" type=\"button\" id=\"tabbtn-").append(id.substring(4)).append("\" role=\"tab\" data-tab=\"")
                 .append(id).append("\" aria-controls=\"").append(id).append("\" aria-selected=\"")
                 .append(active).append("\" tabindex=\"").append(active ? "0" : "-1").append("\">")
                 .append(escape(label)).append("</button>\n");
@@ -365,7 +365,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("      <p class=\"panel__hint\">Every rule links to its explanation and fix.</p>\n")
                 .append("    </div>\n");
 
-        sb.append("    <div class=\"toolbar\" role=\"toolbar\" aria-label=\"Finding filters\">\n");
+        sb.append("    <div class=\"toolbar\" role=\"group\" aria-label=\"Finding filters\">\n");
         sb.append("      <input type=\"search\" id=\"searchInput\" class=\"search\" ")
                 .append("placeholder=\"Search file, rule, message or keyword\" aria-label=\"Search findings\">\n");
         sb.append("      <div class=\"chips\" role=\"group\" aria-label=\"Severity\">\n");
@@ -385,6 +385,17 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("          <option value=\"rule\">Rule</option>\n")
                 .append("          <option value=\"file\">File</option>\n")
                 .append("        </select>\n      </label>\n");
+        // The sortable column headers are hidden by the stacked mobile layout, so the same sort
+        // state needs a control that survives it (and gives keyboard users a labelled alternative).
+        sb.append("      <label class=\"field\" for=\"sortBy\">Sort\n")
+                .append("        <select id=\"sortBy\">\n")
+                .append("          <option value=\"severity:asc\">Severity, errors first</option>\n")
+                .append("          <option value=\"severity:desc\">Severity, errors last</option>\n")
+                .append("          <option value=\"rule:asc\">Rule, A to Z</option>\n")
+                .append("          <option value=\"rule:desc\">Rule, Z to A</option>\n")
+                .append("          <option value=\"path:asc\">Location, A to Z</option>\n")
+                .append("          <option value=\"path:desc\">Location, Z to A</option>\n")
+                .append("        </select>\n      </label>\n");
         sb.append("      <div class=\"tools\">\n")
                 .append("        <button id=\"resetFilters\" class=\"btn\" type=\"button\">Reset</button>\n")
                 .append("        <button id=\"exportCsv\" class=\"btn\" type=\"button\">CSV</button>\n")
@@ -395,13 +406,20 @@ public final class HtmlReportExporter implements ReportExporter {
         sb.append("      <span id=\"resultCount\" class=\"result-count\" aria-live=\"polite\"></span>\n");
         sb.append("    </div>\n");
 
-        sb.append("    <div class=\"table-scroll\">\n    <table id=\"violationsTable\">\n      <thead>\n")
+        sb.append("    <div class=\"table-scroll\">\n    <table id=\"violationsTable\" data-total=\"")
+                .append(total).append("\">\n")
+                .append("      <caption class=\"visually-hidden\">Active findings, sortable by severity, ")
+                .append("rule and location</caption>\n")
+                .append("      <thead>\n")
                 .append("        <tr>\n")
-                .append("          <th scope=\"col\" class=\"sortable sev\" data-sort=\"severity\" tabindex=\"0\">")
+                .append("          <th scope=\"col\" class=\"sortable sev\" data-sort=\"severity\" ")
+                .append("tabindex=\"0\" aria-sort=\"ascending\">")
                 .append("Severity <span class=\"sort-indicator\"></span></th>\n")
-                .append("          <th scope=\"col\" class=\"sortable rule\" data-sort=\"rule\" tabindex=\"0\">")
+                .append("          <th scope=\"col\" class=\"sortable rule\" data-sort=\"rule\" ")
+                .append("tabindex=\"0\" aria-sort=\"none\">")
                 .append("Rule <span class=\"sort-indicator\"></span></th>\n")
-                .append("          <th scope=\"col\" class=\"sortable\" data-sort=\"path\" tabindex=\"0\">")
+                .append("          <th scope=\"col\" class=\"sortable\" data-sort=\"path\" ")
+                .append("tabindex=\"0\" aria-sort=\"none\">")
                 .append("Location <span class=\"sort-indicator\"></span></th>\n")
                 .append("          <th scope=\"col\">Finding and fix</th>\n")
                 .append("        </tr>\n      </thead>\n      <tbody>\n");
@@ -500,6 +518,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("      <h2>Rules in this report</h2>\n")
                 .append("      <p class=\"panel__hint\">Ordered by number of findings.</p>\n    </div>\n");
         sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                .append("      <caption class=\"visually-hidden\">Rules in this report</caption>\n")
                 .append("      <thead><tr><th scope=\"col\">Rule</th><th scope=\"col\">Findings</th>")
                 .append("<th scope=\"col\">Worst severity</th><th scope=\"col\">Fix</th></tr></thead>\n")
                 .append("      <tbody>\n");
@@ -532,7 +551,11 @@ public final class HtmlReportExporter implements ReportExporter {
 
         sb.append("      <div class=\"stat\">\n        <h3>Severity</h3>\n");
         if (total > 0) {
-            sb.append("        <div class=\"bar\" role=\"img\" aria-label=\"Severity distribution\">");
+            String barLabel = plural(errors, "error", "errors") + ", "
+                    + plural(warnings, "warning", "warnings") + ", "
+                    + plural(infos, "info", "info");
+            sb.append("        <div class=\"bar\" role=\"img\" aria-label=\"Severity distribution: ")
+                    .append(barLabel).append("\">");
             if (errors > 0) {
                 sb.append("<span class=\"bar--error\" style=\"width:").append(percent(errors, total))
                         .append("%\"></span>");
@@ -583,6 +606,7 @@ public final class HtmlReportExporter implements ReportExporter {
             sb.append("  <div class=\"panel\">\n    <div class=\"panel__head\"><h2>Run history <span class=\"count\">")
                     .append(history.size()).append("</span></h2></div>\n")
                     .append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Run history</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Run</th><th scope=\"col\">Findings</th>")
                     .append("<th scope=\"col\">Errors</th><th scope=\"col\">Warnings</th><th scope=\"col\">Info</th>")
                     .append("<th scope=\"col\">Duplication</th><th scope=\"col\">Duration</th></tr></thead>\n")
@@ -650,6 +674,7 @@ public final class HtmlReportExporter implements ReportExporter {
                     .append("<div>No parser or scan diagnostics: every discovered file was analysed.</div></div>\n");
         } else {
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Run diagnostics</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Kind</th><th scope=\"col\">Location</th>")
                     .append("<th scope=\"col\">Detail</th></tr></thead>\n      <tbody>\n");
             for (var diagnostic : report.diagnostics()) {
@@ -677,6 +702,7 @@ public final class HtmlReportExporter implements ReportExporter {
                     .append("<div>No findings are suppressed by a baseline or an inline directive.</div></div>\n");
         } else {
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Accepted findings</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Origin</th><th scope=\"col\">Rule</th>")
                     .append("<th scope=\"col\">Location</th>")
                     .append("<th scope=\"col\">Message</th></tr></thead>\n      <tbody>\n");
@@ -706,6 +732,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append(metrics.duplicateClasses().size()).append("</span></h2>\n")
                 .append("      <p class=\"panel__hint\">From the embedded PMD CPD scan.</p>\n    </div>\n");
         sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                .append("      <caption class=\"visually-hidden\">Classes with duplicated code</caption>\n")
                 .append("      <thead><tr><th scope=\"col\">Class</th><th scope=\"col\">File</th>")
                 .append("<th scope=\"col\">Duplicated lines</th><th scope=\"col\">Share of class</th></tr></thead>\n")
                 .append("      <tbody>\n");
@@ -730,6 +757,7 @@ public final class HtmlReportExporter implements ReportExporter {
                     .append("      <p class=\"panel__hint\">Duplicate and original location for each clone.</p>\n")
                     .append("    </div>\n");
             sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                    .append("      <caption class=\"visually-hidden\">Duplicate blocks</caption>\n")
                     .append("      <thead><tr><th scope=\"col\">Kind</th><th scope=\"col\">Duplicate</th>")
                     .append("<th scope=\"col\">Original</th><th scope=\"col\">Lines</th>")
                     .append("<th scope=\"col\">Code lines</th><th scope=\"col\">Tokens</th>")
@@ -801,6 +829,7 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("      <p class=\"panel__hint\">Deterministic repairs that <span class=\"mono\">--fix")
                 .append("</span> applies in place.</p>\n    </div>\n");
         sb.append("    <div class=\"table-scroll\"><table class=\"compact\">\n")
+                .append("      <caption class=\"visually-hidden\">Safe automated fixes</caption>\n")
                 .append("      <thead><tr><th scope=\"col\">SonarJava rule</th>")
                 .append("<th scope=\"col\">What it rewrites</th></tr></thead>\n      <tbody>\n")
                 .append("        <tr><td class=\"mono\">java:S1128</td><td>Removes redundant duplicate import ")
@@ -1163,7 +1192,7 @@ public final class HtmlReportExporter implements ReportExporter {
             .chip span { color: var(--muted); }
             .chip:hover { border-color: var(--ink-2); color: var(--ink); }
             .chip.is-active { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-            .chip.is-active span { color: inherit; opacity: .7; }
+            .chip.is-active span { color: inherit; font-weight: 600; }
             .field { display: flex; align-items: center; gap: .3rem; font-size: .76rem; color: var(--muted); }
             .field select { font: inherit; font-size: .76rem; color: var(--ink); background: var(--surface);
                             border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
@@ -1202,9 +1231,8 @@ public final class HtmlReportExporter implements ReportExporter {
             .pill--info { color: var(--info); background: var(--info-soft); border-color: var(--info); }
             .rule-code { font-size: .76rem; color: var(--accent); text-decoration: none; }
             .rule-code:hover { text-decoration: underline; }
-            .permalink { margin-left: .3rem; font-size: .72rem; color: var(--muted); text-decoration: none;
-                         opacity: .6; }
-            .permalink:hover { opacity: 1; color: var(--accent); }
+            .permalink { margin-left: .3rem; font-size: .72rem; color: var(--muted); text-decoration: none; }
+            .permalink:hover { color: var(--accent); text-decoration: underline; }
             .loc { font-size: .76rem; color: var(--ink-2); word-break: break-word; }
             .finding { margin: 0 0 .3rem; font-weight: 500; }
             .fix { margin: 0 0 .3rem; font-size: .8rem; color: var(--ink-2); background: var(--surface-2);
@@ -1218,7 +1246,7 @@ public final class HtmlReportExporter implements ReportExporter {
             tr.group-row td { background: var(--surface-2); font-family: var(--mono); font-size: .68rem;
                               letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
             .group-count { margin-left: .4rem; padding: 0 .4rem; border-radius: 999px;
-                           background: var(--line-strong); color: var(--paper); font-size: .62rem; }
+                           background: var(--ink-2); color: var(--paper); font-size: .62rem; }
             .empty-row td { padding: 0; }
             .empty { display: flex; gap: .7rem; align-items: flex-start; padding: 1.1rem 1rem;
                      font-size: .86rem; color: var(--ink-2); }
@@ -1314,9 +1342,13 @@ public final class HtmlReportExporter implements ReportExporter {
               var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tab'));
               var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
               var groupBy = document.getElementById('groupBy');
+              var sortBy = document.getElementById('sortBy');
               var resultCount = document.getElementById('resultCount');
               var table = document.getElementById('violationsTable');
               var tbody = table ? table.querySelector('tbody') : null;
+              // The table can render fewer rows than it counted (maxViolations); the counter has to
+              // report the real total or it contradicts the KPI strip and the tab label.
+              var tableTotal = table ? Number(table.getAttribute('data-total')) || 0 : 0;
 
               var activeFilter = 'all';
               var activeCategory = null;
@@ -1421,7 +1453,13 @@ public final class HtmlReportExporter implements ReportExporter {
                 if (!resultCount) return;
                 var list = rows();
                 var visible = list.filter(function (row) { return !row.hidden; }).length;
-                resultCount.textContent = visible + ' of ' + list.length + (list.length === 1 ? ' finding shown' : ' findings shown');
+                var total = tableTotal || list.length;
+                var text = visible + ' of ' + total
+                  + (total === 1 ? ' finding shown' : ' findings shown');
+                if (total > list.length) {
+                  text += ' · ' + (total - list.length) + ' not rendered';
+                }
+                resultCount.textContent = text;
               }
 
               function rebuildGroups() {
@@ -1476,6 +1514,7 @@ public final class HtmlReportExporter implements ReportExporter {
               }
 
               function updateSortIndicators() {
+                if (sortBy) sortBy.value = sortKey + ':' + sortDir;
                 if (!table) return;
                 Array.prototype.slice.call(table.querySelectorAll('th.sortable')).forEach(function (th) {
                   var active = th.getAttribute('data-sort') === sortKey;
@@ -1558,6 +1597,13 @@ public final class HtmlReportExporter implements ReportExporter {
                   rebuildGroups();
                   updateCount();
                   syncHash();
+                });
+              }
+
+              if (sortBy) {
+                sortBy.addEventListener('change', function () {
+                  var parts = String(sortBy.value).split(':');
+                  sortRows(parts[0], parts[1] === 'desc' ? 'desc' : 'asc');
                 });
               }
 
@@ -1710,19 +1756,34 @@ public final class HtmlReportExporter implements ReportExporter {
                   return;
                 }
                 var params = new URLSearchParams(hash.replace(/^#/, ''));
+                // A hand-edited or stale deep link must not leave the dashboard in a state the
+                // controls cannot explain (all rows hidden under no active chip). Only values the
+                // generated markup can represent are applied; anything else falls back to default
+                // and is dropped from the hash by the syncHash() at the end of init.
                 if (params.get('tab')) activateTab(params.get('tab'), false);
                 if (searchInput && params.get('q')) searchInput.value = params.get('q');
-                if (params.get('severity')) activeFilter = params.get('severity');
-                if (params.get('category')) activeCategory = params.get('category');
-                if (params.get('group')) {
-                  groupMode = params.get('group');
+                var severity = params.get('severity');
+                if (severity === 'ERROR' || severity === 'WARNING' || severity === 'INFO') {
+                  activeFilter = severity;
+                }
+                var category = params.get('category');
+                var knownCategory = false;
+                filterButtons.forEach(function (button) {
+                  if (button.getAttribute('data-category') === category) knownCategory = true;
+                });
+                if (category && knownCategory) activeCategory = category;
+                var group = params.get('group');
+                if (group === 'rule' || group === 'file') {
+                  groupMode = group;
                   if (groupBy) groupBy.value = groupMode;
                 }
                 var sort = params.get('sort');
                 if (sort) {
                   var parts = sort.split(':');
-                  sortKey = parts[0] || 'severity';
-                  sortDir = parts[1] === 'desc' ? 'desc' : 'asc';
+                  if (parts[0] === 'severity' || parts[0] === 'rule' || parts[0] === 'path') {
+                    sortKey = parts[0];
+                    sortDir = parts[1] === 'desc' ? 'desc' : 'asc';
+                  }
                 }
                 filterButtons.forEach(function (button) {
                   var isAll = button.getAttribute('data-filter') === activeFilter && !activeCategory;
@@ -1733,6 +1794,13 @@ public final class HtmlReportExporter implements ReportExporter {
                 sortRows(sortKey, sortDir);
                 applyFilters();
               }
+
+              // A deep link pasted into the address bar after load has to be followed too; tab
+              // switches use replaceState (no history entry), so this only fires on a real change.
+              window.addEventListener('hashchange', function () {
+                restoreFromHash();
+                updateCount();
+              });
 
               updateSortIndicators();
               restoreFromHash();
