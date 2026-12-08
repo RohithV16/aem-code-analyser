@@ -31,7 +31,33 @@ public record RuleContext(ReferenceGraph graph,
                           List<io.github.rohithv16.aem.analyser.core.model.discovery.ModuleDescriptor> modules,
                           List<io.github.rohithv16.aem.analyser.core.model.htl.HtlIncludeRef> htlIncludes,
                           List<io.github.rohithv16.aem.analyser.core.model.htl.HtlResourceRef> htlResources,
-                          FileInventory inventory) {
+                          FileInventory inventory,
+                          long maxFileSizeBytes) {
+
+    /**
+     * Compatibility constructor: the run's default size cap.
+     *
+     * <p>Rules that read raw files must honour the same {@code --max-file-size} limit as the
+     * parsers; a context built without one (rule tests, embedders on an older API) falls back to
+     * {@link io.github.rohithv16.aem.analyser.core.api.AnalysisContext#DEFAULT_MAX_FILE_SIZE_BYTES}.
+     */
+    public RuleContext(ReferenceGraph graph,
+                       ReferenceGraphBuilder.GraphBuildResult buildResult,
+                       Set<String> exportedPackages,
+                       DependencyBytecodeIndexer.DependencyIndex dependencyIndex,
+                       Set<String> ignoredServices,
+                       Path projectRoot,
+                       List<HtlUsage> htlUsages,
+                       List<CqComponentDefinition> cqComponents,
+                       List<HtlUnsafeContextFinding> htlUnsafeContexts,
+                       List<io.github.rohithv16.aem.analyser.core.model.discovery.ModuleDescriptor> modules,
+                       List<io.github.rohithv16.aem.analyser.core.model.htl.HtlIncludeRef> htlIncludes,
+                       List<io.github.rohithv16.aem.analyser.core.model.htl.HtlResourceRef> htlResources,
+                       FileInventory inventory) {
+        this(graph, buildResult, exportedPackages, dependencyIndex, ignoredServices, projectRoot,
+                htlUsages, cqComponents, htlUnsafeContexts, modules, htlIncludes, htlResources,
+                inventory, io.github.rohithv16.aem.analyser.core.api.AnalysisContext.DEFAULT_MAX_FILE_SIZE_BYTES);
+    }
 
     /** Compatibility constructor: no template-composition references were scanned. */
     public RuleContext(ReferenceGraph graph,
@@ -88,6 +114,10 @@ public record RuleContext(ReferenceGraph graph,
         modules = List.copyOf(modules == null ? List.of() : modules);
         htlIncludes = List.copyOf(htlIncludes == null ? List.of() : htlIncludes);
         htlResources = List.copyOf(htlResources == null ? List.of() : htlResources);
+        // A non-positive cap would silently disable every raw-file rule; keep the documented default.
+        maxFileSizeBytes = maxFileSizeBytes > 0
+                ? maxFileSizeBytes
+                : io.github.rohithv16.aem.analyser.core.api.AnalysisContext.DEFAULT_MAX_FILE_SIZE_BYTES;
         // Rules relativize violation paths against this root. A rooted-but-driveless path such as
         // "/mock/project" (or any relative root) makes Path.relativize throw
         // "'other' is different type of Path" on Windows, so the root is always absolutised here.

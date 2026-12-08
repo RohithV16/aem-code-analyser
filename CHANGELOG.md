@@ -138,6 +138,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`AEM-CLOUD-003` no longer reads every file in the project.** System-user discovery opened
+  each inventoried file as text and ran the repoinit regexes over every line, so on a 4.88 GB
+  reactor it read all 4.88 GB — including six generated JSON reports of ~500 MB each — and spent
+  48 s of a 51 s run doing it. The scan now honours `--max-file-size` exactly like the parsers:
+  the 19 files above the 10 MiB default account for 97% of the bytes and are skipped. On the
+  886-Java-file tree the rule phase fell from 46.2 s to 4.9 s and the warm run from 50.9 s to
+  9.3 s, with the findings unchanged (290 errors).
+
 - **`AEM-DEAD-005` matches clientlib categories on boundaries, not substrings.** Every `.html`,
   `.jsp`, `.js` and `.xml` file was a haystack and `content.contains(category)` decided a reference,
   so a `class="site-header"` — or any longer category loaded from a template — kept the orphaned
