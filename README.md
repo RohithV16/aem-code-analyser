@@ -210,6 +210,36 @@ stdout carries JSON-RPC frames only (one object per line); startup, progress and
 which `-q` silences. Malformed JSON, unknown methods, unknown tools and unknown rule ids come back as
 JSON-RPC error objects and the session keeps serving; closing stdin exits 0.
 
+**Limits and conformance (protocol 2025-06-18).** The transport is deliberately small, and these are
+the boundaries a host should know rather than discover:
+
+- **Single-threaded.** Requests are handled one at a time on the stdin loop. A `ping` sent while
+  `analyse` runs is answered after the analysis finishes, so a host's liveness timeout must exceed
+  a full scan or the host must not ping during a call. There are no worker threads and no out-of-order
+  responses.
+- **Tools only.** The server advertises the `tools` capability and implements `initialize`, `ping`,
+  `tools/list` and `tools/call`. There are no `resources`, `prompts`, `logging`, sampling, completion
+  or list-changed features, and no HTTP/SSE transport — stdio only. `tools/listChanged` is `false`.
+- **No truncation or pagination.** `analyse` returns every finding in one frame. A 400-finding tree
+  is about 0.58 MB (0.28 MB `structuredContent` plus a 0.30 MB pretty-printed text copy); size grows
+  linearly, and there is no cursor to fetch a second page. Point `root` at a narrower module when a
+  host caps tool-result size.
+- **Error channel.** Structural mistakes (`jsonrpc`, `method`, `params`, `arguments`, unknown tool,
+  missing required argument) are JSON-RPC errors: `-32600`, `-32601`, `-32602` or `-32700`. Semantic
+  tool failures (unknown rule, tag or fingerprint, unreadable root, analysis failure) are reported as
+  `-32602` with a one-line message rather than an `isError: true` tool result; both are valid MCP
+  error mechanisms, and using the protocol channel keeps the agent-facing contract identical to the
+  CLI gate. No stack trace or Java class path is ever written to stdout.
+- **Lifecycle.** A call is answered before `initialize` (the server does not police the client's
+  ordering), `initialize` may be repeated, and an unsupported `protocolVersion` is answered with the
+  latest supported revision so the client can decide whether to disconnect. `notifications/*` are
+  consumed without a response, including `notifications/initialized` and `notifications/cancelled`.
+- **Framing.** Lines may end in `\n` or `\r\n`; blank lines are ignored; a UTF-8 BOM on the first
+  line is stripped; a truncated final line (EOF mid-frame) is answered with `-32700` rather than
+  crashing. On `SIGTERM` the process exits 143 and no partial frame is left on stdout because each
+  frame is flushed only after the line is complete.
+
+
 ---
 
 ## Maven parameters reference
