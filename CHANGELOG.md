@@ -138,6 +138,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The Sonar report declares its rules.** SonarQube 10.8 and later read a generic issue report as a
+  `{rules, issues}` document: `ExternalIssueReportValidator` rejects an issue whose `ruleId` is not in
+  `rules` ("rule with 'X' not present") and throws `Deprecated 'severity' field found` when an issue
+  repeats `engineId`, `severity` or `type`. The exporter emitted the old issues-only shape, so every
+  scan imported it through the deprecated path and logged "External issues were imported with a
+  deprecated format which will be removed soon", with no rule name or description for any finding. It
+  now emits one `rules[]` entry per rule that raised an issue (id, name, description, engineId, type,
+  severity) and leaves those fields off the issues. Sonar keeps severity on the rule, so a rule whose
+  findings escalate (AEM-CLOUD-009/010 are ERROR on some findings and WARNING on others) declares the
+  worst level seen in the run rather than hiding the escalation.
+
 - **AEM-PERF-004 reads the query as written, not as spelled.** The query text may now live in a
   `static final` constant, a local `String` or a `+` concatenation of those (a request parameter still
   records nothing, so no query is invented), and boundedness is a `LIMIT <n>` / `maxResults` clause

@@ -5,6 +5,8 @@ import io.github.rohithv16.aem.analyser.core.model.report.AnalysisReport;
 import io.github.rohithv16.aem.analyser.core.model.report.RelatedLocation;
 import io.github.rohithv16.aem.analyser.core.model.report.Severity;
 import io.github.rohithv16.aem.analyser.core.model.report.Violation;
+import io.github.rohithv16.aem.analyser.core.rules.metadata.RuleDescriptor;
+import io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 
@@ -20,8 +22,19 @@ import java.util.Map;
  * Paths are normalized relative to the reactor root; coordinates are transformed to
  * the 0-based Sonar space with the strict {@code endColumn > startColumn} guarantee
  * when startLine == endLine.
+ *
+ * <p>Since SonarQube 10.8 the generic issue format is a {@code {rules, issues}} document: the
+ * consumer's {@code ExternalIssueReportValidator} reads both fields, rejects an issue whose
+ * {@code ruleId} is not declared in {@code rules}, and throws
+ * {@code Deprecated 'severity' field found in the following report} when an issue repeats
+ * {@code engineId}, {@code severity} or {@code type} instead of leaving them to its rule. A report
+ * carrying only {@code issues} is still imported, but through the deprecated path, with
+ * "External issues were imported with a deprecated format which will be removed soon" in the scan
+ * log.</p>
  */
 public final class SonarReportExporter implements ReportExporter {
+
+    static final String ENGINE_ID = "aem-code-analyser";
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
 
@@ -32,13 +45,26 @@ public final class SonarReportExporter implements ReportExporter {
 
     @Override
     public void export(AnalysisReport report, Writer writer) throws ExportException {
+        // Sonar keeps severity (and type) on the rule, not on the issue, so one rule cannot carry
+        // two severities. Our model can: a rule escalates some of its findings (AEM-CLOUD-009 is an
+        // ERROR when the embed path is wrong and a WARNING otherwise). Publishing the worst level
+        // seen in this run is the only lossless-per-report choice - taking the rule default would
+        // hide an escalation, and taking the first finding would depend on report order.
+        Map<String, Severity> ruleSeverity = new LinkedHashMap<>();
+        for (Violation violation : report.violations()) {
+            ruleSeverity.merge(violation.ruleId(), violation.severity(),
+                    (left, right) -> severityRank(left) <= severityRank(right) ? left : right);
+        }
+
+        List<Map<String, Object>> rules = new ArrayList<>(ruleSeverity.size());
+        for (Map.Entry<String, Severity> entry : ruleSeverity.entrySet()) {
+            rules.add(rule(entry.getKey(), entry.getValue()));
+        }
+
         List<Map<String, Object>> issues = new ArrayList<>();
         for (Violation violation : report.violations()) {
             Map<String, Object> issue = new LinkedHashMap<>();
-            issue.put("engineId", "aem-code-analyser");
             issue.put("ruleId", violation.ruleId());
-            issue.put("severity", sonarSeverity(violation.severity()));
-            issue.put("type", issueType(violation.ruleId()));
             Map<String, Object> primary = new LinkedHashMap<>();
             primary.put("message", violation.message());
             primary.put("filePath", violation.filePath());
@@ -59,12 +85,34 @@ public final class SonarReportExporter implements ReportExporter {
             issues.add(issue);
         }
         Map<String, Object> root = new LinkedHashMap<>();
+        root.put("rules", rules);
         root.put("issues", issues);
         try {
             mapper.writeValue(writer, root);
         } catch (IOException e) {
             throw new ExportException("Failed to serialize Sonar report: " + e.getMessage(), e);
         }
+    }
+
+    /** One {@code rules[]} entry: the metadata Sonar needs to register the external rule. */
+    private Map<String, Object> rule(String ruleId, Severity severity) {
+        RuleDescriptor descriptor = RuleRegistry.get(ruleId);
+        Map<String, Object> rule = new LinkedHashMap<>();
+        rule.put("id", ruleId);
+        rule.put("name", descriptor.name());
+        rule.put("description", descriptor.shortDescription());
+        rule.put("engineId", ENGINE_ID);
+        rule.put("type", issueType(ruleId));
+        rule.put("severity", sonarSeverity(severity));
+        return rule;
+    }
+
+    private static int severityRank(Severity severity) {
+        return switch (severity) {
+            case ERROR -> 0;
+            case WARNING -> 1;
+            case INFO -> 2;
+        };
     }
 
     /**
@@ -103,8 +151,7 @@ public final class SonarReportExporter implements ReportExporter {
      * verbatim produced a file Sonar either drops the issue from or rejects outright.
      */
     private String issueType(String ruleId) {
-        return switch (io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry
-                .get(ruleId).type()) {
+        return switch (RuleRegistry.get(ruleId).type()) {
             case BUG -> "BUG";
             case CODE_SMELL -> "CODE_SMELL";
             case VULNERABILITY, SECURITY_HOTSPOT -> "VULNERABILITY";
@@ -112,7 +159,6 @@ public final class SonarReportExporter implements ReportExporter {
     }
 
     private int effortMinutes(String ruleId) {
-        return io.github.rohithv16.aem.analyser.core.rules.metadata.RuleRegistry
-                .get(ruleId).effortMinutes();
+        return RuleRegistry.get(ruleId).effortMinutes();
     }
 }
