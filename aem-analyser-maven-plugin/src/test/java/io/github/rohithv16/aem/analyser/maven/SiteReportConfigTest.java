@@ -63,6 +63,11 @@ class SiteReportConfigTest {
 
         assertTrue(report.violations().stream().noneMatch(v -> "AEM-QUAL-008".equals(v.ruleId())),
                 () -> "a muted rule must not survive into the site report: " + report.violations());
+        // The page's rule table is built from ruleCounts(), so this is the exact data `mvn site`
+        // renders — asserting the report alone would leave the sink path uncovered.
+        assertTrue(AemAnalyserSiteReport.ruleCounts(report).stream()
+                        .noneMatch(rule -> "AEM-QUAL-008".equals(rule.ruleId())),
+                () -> "the site page would still list the muted rule: " + report.violations());
     }
 
     @Test
