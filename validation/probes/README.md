@@ -54,7 +54,7 @@ This tests the probes in the target’s real module layout and Maven profile con
 | AEM-DEAD-003B | `UnusedProbeModel` has no resourceType/adaptation/usage |
 | AEM-DEAD-003C | `DelayedComponent` is `immediate=false` with no service |
 | AEM-DEAD-004 | HTL `data-sly-use.missing="com.probe.DoesNotExist"` |
-| AEM-DEAD-005 | clientlib category `probe.orphan` is never referenced |
+| AEM-DEAD-005 | clientlib category `probe.orphan` is never referenced; `decoy.html` loads the longer `probe.orphan-wide` and names it in a CSS class, which must stay a decoy (the clean twin loads `probe.orphan` by name) |
 | AEM-DEAD-007 | `components/zzprobe/inc/broken.html` includes a missing template |
 | AEM-DEAD-006 | `components/zzprobe/i18n-broken.html` uses `probe.missing.key`, absent from `i18n/en.json` |
 | AEM-DUP-001 | two servlets register `/bin/probe`; `ProbeWideSelectorServlet` (`{a,b}`) and `ProbeNarrowSelectorServlet` (`b`) only *intersect* on the same resourceType (the clean twin differs only by `service.ranking`) |

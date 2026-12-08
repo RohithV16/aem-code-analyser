@@ -22,7 +22,18 @@ import java.util.regex.Pattern;
 /**
  * AEM-DEAD-005: client library categories that no template or other clientlib references.
  *
- * <p>Files are scanned one at a time (with a size cap) so large monorepos cannot exhaust the heap.
+ * <p>A reference is a real clientlib load, never a textual occurrence: the rule reads the
+ * {@code categories} argument of {@code data-sly-call} / {@code data-sly-use} clientlib calls and of
+ * legacy {@code cq:includeClientLib} JSP tags, plus the {@code dependencies}/{@code embed} lists of
+ * other client library definitions. Each list entry is compared as a whole token, so the orphaned
+ * category {@code site} is not kept alive by a page that mentions {@code site-header} — either in a
+ * CSS class or by loading a longer category.
+ *
+ * <p>Only files that can load a client library are read: {@code .html}/{@code .jsp} templates for a
+ * {@code categories} argument, and content XML for the page-policy {@code clientlibs} property. A
+ * {@code .js} file, a free-text comment or a component {@code .content.xml} cannot issue a clientlib
+ * call, and scanning them as free text was what turned every coincidental substring into a reference.
+ * Files are scanned one at a time (with a size cap) so large monorepos cannot exhaust the heap.
  */
 public final class AemDead005Rule implements RuleEvaluator {
 
@@ -30,6 +41,21 @@ public final class AemDead005Rule implements RuleEvaluator {
             "categories\\s*=\\s*\"?\\[([^\\]]*)\\]\"?");
     private static final Pattern DEPENDENCY_ATTR = Pattern.compile(
             "(?:dependencies|embed)\\s*=\\s*\"?\\[([^\\]]*)\\]\"?");
+    /**
+     * A clientlib load argument: {@code categories='site'} in HTL, {@code categories="a,b"} in a
+     * {@code cq:includeClientLib} tag, and the array form {@code categories=['a','b']}. Anything
+     * else on the page — class names, comments, content paths — is not a load and is never read.
+     */
+    private static final Pattern CATEGORY_ARGUMENT = Pattern.compile(
+            "(?i)categories\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|\\[([^\\]]*)\\])");
+    /**
+     * The page-policy client library properties ({@code clientlibs}, {@code clientlibsJsHead}) that
+     * AEM's Page component renders for a page. A clientlib listed only by a policy is still in use,
+     * so it must keep counting as a reference — with whole tokens, like every other list here.
+     */
+    private static final Pattern POLICY_CLIENTLIBS = Pattern.compile(
+            "(?i)clientlibs(?:jshead)?\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|\\[([^\\]]*)\\])");
+    private static final Pattern TOKEN_SEPARATOR = Pattern.compile("[,\\s]+");
     private static final long MAX_SCAN_BYTES = 5L * 1024 * 1024;
 
     @Override
@@ -61,9 +87,13 @@ public final class AemDead005Rule implements RuleEvaluator {
             return List.of();
         }
 
-        // Pass 2: stream templates/component XML one file at a time and mark referenced categories.
+        // Pass 2: stream templates and content one file at a time and mark referenced categories
+        // from the loads they can actually issue.
         for (Path path : context.fileInventory().filesUnder(root, AemDead005Rule::isTemplate)) {
-            markReferences(path, allCategories, referenced);
+            markReferences(path, CATEGORY_ARGUMENT, allCategories, referenced);
+        }
+        for (Path path : context.fileInventory().filesUnder(root, AemDead005Rule::isContentDefinition)) {
+            markReferences(path, POLICY_CLIENTLIBS, allCategories, referenced);
         }
 
         List<Violation> violations = new ArrayList<>();
@@ -102,6 +132,10 @@ public final class AemDead005Rule implements RuleEvaluator {
                 || normalizedPath.contains("/.idea/") || normalizedPath.contains("/.vscode/");
     }
 
+    /**
+     * Files that can issue a clientlib call. A {@code .js} file or a plain {@code .content.xml} cannot
+     * load a client library, so treating them as a haystack only invented references.
+     */
     private static boolean isTemplate(Path path) {
         if (isClientlibDefinition(path)) {
             return false;
@@ -111,21 +145,48 @@ public final class AemDead005Rule implements RuleEvaluator {
         if (isIgnored(normalized)) {
             return false;
         }
-        return name.endsWith(".html") || name.endsWith(".jsp") || name.endsWith(".js")
-                || name.endsWith(".xml");
+        return name.endsWith(".html") || name.endsWith(".jsp");
     }
 
-    private void markReferences(Path file, Set<String> categories, Set<String> referenced) {
+    /**
+     * Content XML that can carry a page-policy {@code clientlibs} list. Client library definitions
+     * are excluded: they declare their own categories and the rule already reads their dependencies.
+     */
+    private static boolean isContentDefinition(Path path) {
+        if (isClientlibDefinition(path)) {
+            return false;
+        }
+        String name = path.getFileName().toString();
+        return name.endsWith(".content.xml") && !isIgnored(path.toString().replace('\\', '/'));
+    }
+
+    /**
+     * Marks exactly the categories a file loads.
+     *
+     * <p>Only the clientlib load argument is read and only whole list entries are compared, so
+     * {@code site} stays orphaned when the page loads {@code site-header}.
+     */
+    private void markReferences(Path file, Pattern loadPattern, Set<String> categories,
+                                Set<String> referenced) {
+        if (referenced.containsAll(categories)) {
+            return;
+        }
         try {
             if (Files.size(file) > MAX_SCAN_BYTES) {
                 return;
             }
-            // Categories are normalised to lower case, so the haystack must be lower-cased too -
+            // Categories are normalised to lower case, so the argument text must be lower-cased too —
             // otherwise any camelCase category could never be matched and was always "orphaned".
             String content = Files.readString(file).toLowerCase(Locale.ROOT);
-            for (String category : categories) {
-                if (!referenced.contains(category) && content.contains(category)) {
-                    referenced.add(category);
+            Matcher matcher = loadPattern.matcher(content);
+            while (matcher.find()) {
+                String value = matcher.group(1) != null ? matcher.group(1)
+                        : matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
+                for (String token : TOKEN_SEPARATOR.split(value)) {
+                    String category = token.strip().replaceAll("^['\"\\[]+|['\"\\]]+$", "");
+                    if (!category.isEmpty() && categories.contains(category)) {
+                        referenced.add(category);
+                    }
                 }
             }
         } catch (IOException ignored) {
@@ -142,7 +203,8 @@ public final class AemDead005Rule implements RuleEvaluator {
             List<String> categories = new ArrayList<>();
             while (matcher.find()) {
                 for (String token : matcher.group(1).split(",")) {
-                    String category = token.strip().toLowerCase(Locale.ROOT);
+                    String category = token.strip().replaceAll("^['\"\\[]+|['\"\\]]+$", "")
+                            .toLowerCase(Locale.ROOT);
                     if (!category.isBlank()) {
                         categories.add(category);
                     }

@@ -138,6 +138,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`AEM-DEAD-005` matches clientlib categories on boundaries, not substrings.** Every `.html`,
+  `.jsp`, `.js` and `.xml` file was a haystack and `content.contains(category)` decided a reference,
+  so a `class="site-header"` — or any longer category loaded from a template — kept the orphaned
+  category `site` alive. Short, generic categories (`site`, `main`, `base`, `global`) are the common
+  AEM naming, which made the rule silent on exactly the clientlibs most likely to be left behind.
+  A reference now means a real load: the `categories` argument of a `data-sly-call` /
+  `cq:includeClientLib` call in a `.html`/`.jsp` template, the page-policy `clientlibs` /
+  `clientlibsJsHead` list, or a `dependencies`/`embed` entry of another client library. Each value is
+  split into list entries and compared whole, so `site-header` never marks `site` used, and `.js`
+  files and component XML are no longer read as free text.
+
 - **`AEM-DUP-001` compares registration tuples by intersection, not by string equality.** Sling
   treats `sling.servlet.selectors`, `extensions` and `methods` as sets of alternatives, so a servlet
   registered for `{a,b}` and one registered for `{b}` both serve `resourceType.b.html` and the
