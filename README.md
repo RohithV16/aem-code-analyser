@@ -68,8 +68,14 @@ everything by itself. Every run prints a console report and writes an HTML dashb
 ### 4 · Or run the container
 
 ```bash
-docker run --rm -v "$PWD:/src" ghcr.io/rohithv16/aem-code-analyser:1.0.10
+# login first: the package is private (token with read:packages)
+docker login ghcr.io
+docker run --rm -v "$PWD:/src" ghcr.io/rohithv16/aem-code-analyser:<version>
 ```
+
+Replace `<version>` with the release you are on. The image is produced by the release job, so a
+version released before the image existed has no tag — that is why this says `<version>` and not a
+literal number.
 
 No JDK on the agent — only a container runtime. The image is a bare JRE plus the same shaded jar, so
 the findings are identical to the jar route; the dashboard is written to `target/aem-analyser/` in the
