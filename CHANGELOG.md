@@ -138,6 +138,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The dashboard's tab fallback is JavaScript again.** `activateTab()` tested an unknown tab id
+  with `if (!'tab-violations'.equals(id))` — a Java call in the inline script. A browser throws
+  `TypeError: "tab-violations".equals is not a function`, so `restoreFromHash()` aborted and the
+  filters, sort and the "N of M findings shown" counter were never applied for any `#tab=` value that
+  is not one of the six ids (a stale link, a typo, a hand-edited URL). It now compares with `!==`, and
+  a test lints the inline script for Java-only method calls.
+
 - **The Sonar report declares its rules.** SonarQube 10.8 and later read a generic issue report as a
   `{rules, issues}` document: `ExternalIssueReportValidator` rejects an issue whose `ruleId` is not in
   `rules` ("rule with 'X' not present") and throws `Deprecated 'severity' field found` when an issue
