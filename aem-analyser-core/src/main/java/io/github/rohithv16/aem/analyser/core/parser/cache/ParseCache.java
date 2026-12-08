@@ -42,7 +42,7 @@ import java.util.stream.Stream;
 public final class ParseCache {
 
     /** Bump when the stored shape or the parser semantics change. */
-    public static final int SCHEMA = 2;
+    public static final int SCHEMA = 3;
 
     /**
      * A temp file older than this was abandoned by an interrupted or killed writer: a write takes

@@ -34,6 +34,14 @@ import java.util.regex.Pattern;
  * {@code .js} file, a free-text comment or a component {@code .content.xml} cannot issue a clientlib
  * call, and scanning them as free text was what turned every coincidental substring into a reference.
  * Files are scanned one at a time (with a size cap) so large monorepos cannot exhaust the heap.
+ *
+ * <p>A client library is loaded when <em>any</em> of its categories is loaded, so a category is not
+ * orphaned when it shares its {@code .content.xml} with a category that is. The editor-hook idiom
+ * depends on exactly that: {@code categories="[site.separator.editor.hook,cq.authoring.editor.hook]"}
+ * declares a project label <em>and</em> the platform category the Author editor loads on every page,
+ * so the bundle ships and renders; the alias exists to find it in the console. Judging each category
+ * in isolation reported such a client library as dead code whose only "fix" would be to delete
+ * assets that the editor is loading.
  */
 public final class AemDead005Rule implements RuleEvaluator {
 
@@ -74,11 +82,16 @@ public final class AemDead005Rule implements RuleEvaluator {
         // Categories are aggregated to their FIRST defining file so an orphaned category is reported
         // once, not once per clientlib that happens to declare it.
         Map<String, Path> firstFileByCategory = new LinkedHashMap<>();
+        Map<String, Set<Path>> filesByCategory = new LinkedHashMap<>();
+        Map<Path, List<String>> categoriesByFile = new LinkedHashMap<>();
         Set<String> allCategories = new LinkedHashSet<>();
         Set<String> referenced = new LinkedHashSet<>();
         for (Path path : context.fileInventory().filesUnder(root, AemDead005Rule::isClientlibDefinition)) {
-            for (String category : categories(path, CATEGORY_ATTR)) {
+            List<String> declared = categories(path, CATEGORY_ATTR);
+            categoriesByFile.put(path, declared);
+            for (String category : declared) {
                 firstFileByCategory.putIfAbsent(category, path);
+                filesByCategory.computeIfAbsent(category, key -> new LinkedHashSet<>()).add(path);
                 allCategories.add(category);
             }
             referenced.addAll(categories(path, DEPENDENCY_ATTR));
@@ -96,10 +109,23 @@ public final class AemDead005Rule implements RuleEvaluator {
             markReferences(path, POLICY_CLIENTLIBS, allCategories, referenced);
         }
 
+        // A clientlib whose own categories include a loaded (or platform) one ships its resources on
+        // the page, so none of the categories it declares is dead — they are labels for assets that
+        // are already being served.
+        Set<Path> liveClientlibs = new LinkedHashSet<>();
+        categoriesByFile.forEach((file, declared) -> {
+            if (declared.stream().anyMatch(c -> isPlatformCategory(c) || referenced.contains(c))) {
+                liveClientlibs.add(file);
+            }
+        });
+
         List<Violation> violations = new ArrayList<>();
         for (Map.Entry<String, Path> entry : firstFileByCategory.entrySet()) {
             String category = entry.getKey();
             if (isPlatformCategory(category) || referenced.contains(category)) {
+                continue;
+            }
+            if (filesByCategory.getOrDefault(category, Set.of()).stream().anyMatch(liveClientlibs::contains)) {
                 continue;
             }
             violations.add(new Violation(

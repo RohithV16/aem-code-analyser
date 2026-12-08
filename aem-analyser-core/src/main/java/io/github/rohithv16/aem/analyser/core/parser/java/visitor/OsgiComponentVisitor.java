@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.analyser.core.model.graph.node.JavaClassNode;
 import io.github.rohithv16.aem.analyser.core.model.graph.node.OSGiComponentNode;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
+import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.MemberValuePair;
@@ -127,6 +128,7 @@ public final class OsgiComponentVisitor {
                 .map(Boolean::parseBoolean)
                 .orElse(true);
         boolean programmaticActivation = detectProgrammaticActivation(type, imports);
+        boolean lifecycleMethod = hasLifecycleMethod(type);
 
         List<OSGiComponentNode.DeclaredField> declaredFields = new ArrayList<>();
         for (FieldDeclaration field : type.getFields()) {
@@ -161,6 +163,7 @@ public final class OsgiComponentVisitor {
                 factoryId,
                 enabled,
                 programmaticActivation,
+                lifecycleMethod,
                 referenceDetails));
     }
 
@@ -191,6 +194,26 @@ public final class OsgiComponentVisitor {
             }
         }
         byMember.forEach((key, values) -> componentProperties.add(key + "=" + String.join(",", values)));
+    }
+
+    /** Annotations that give a component an entry point independent of any consumer. */
+    private static final Set<String> LIFECYCLE_ANNOTATIONS =
+            Set.of("Activate", "Modified", "Deactivate");
+
+    /**
+     * True when the class declares a DS lifecycle method. The annotation may be written fully
+     * qualified or imported, so the simple name is resolved from the annotation's last segment.
+     */
+    private static boolean hasLifecycleMethod(TypeDeclaration<?> type) {
+        for (MethodDeclaration method : type.getMethods()) {
+            for (AnnotationExpr annotation : method.getAnnotations()) {
+                String name = annotation.getNameAsString();
+                if (LIFECYCLE_ANNOTATIONS.contains(name.substring(name.lastIndexOf('.') + 1))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
