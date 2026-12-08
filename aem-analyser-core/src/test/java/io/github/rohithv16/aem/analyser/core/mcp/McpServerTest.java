@@ -309,4 +309,35 @@ class McpServerTest {
     void blankLinesAndNotificationsProduceNoFrames() throws IOException {
         assertEquals("", serve("\n\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"));
     }
+
+    @Test
+    void toolSchemasDeclareEveryRequiredArgumentAndOnlyThose() throws IOException {
+        List<JsonNode> frames = frames(serve("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
+        JsonNode tools = frames.get(0).path("result").path("tools");
+
+        // The handler's contract: explain_rule needs id, explain_finding needs fingerprint; analyse
+        // and list_rules answer with no arguments. A host validates against inputSchema before it
+        // calls, so the advertised required set must equal the enforced one.
+        Set<String> required = new LinkedHashSet<>();
+        for (JsonNode tool : tools) {
+            JsonNode schema = tool.path("inputSchema");
+            assertEquals("object", schema.path("type").asText());
+            JsonNode props = schema.path("properties");
+            assertTrue(props.isObject() && props.size() == 1,
+                    tool.path("name").asText() + " advertises exactly one argument: " + schema);
+            String argument = props.fieldNames().next();
+            // The advertised property is the one the server actually reads: calling with it succeeds.
+            boolean isRequired = schema.path("required").isArray() && schema.path("required").size() > 0;
+            if (isRequired) {
+                required.add(tool.path("name").asText() + ":" + schema.path("required").get(0).asText());
+                assertEquals(List.of(argument), List.of(schema.path("required").get(0).asText()),
+                        "required names an advertised property");
+            } else {
+                assertTrue(schema.path("required").isMissingNode() || schema.path("required").isEmpty(),
+                        tool.path("name").asText() + " must not claim a required argument it enforces lazily");
+            }
+        }
+        assertEquals(Set.of("explain_rule:id", "explain_finding:fingerprint"), required,
+                "the tools that reject a missing argument are the ones that mark it required");
+    }
 }
