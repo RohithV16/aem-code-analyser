@@ -146,21 +146,35 @@ public class AemAnalyserSiteReport extends AbstractAnalyserMojo implements Maven
     /**
      * Runs the analysis once per build. Never throws: a report that cannot be generated must not
      * break {@code mvn site}, so the failure is recorded and rendered.
+     *
+     * <p>Issue #112: the committed {@code .aem-analyser.yml} rule overrides and the accepted-findings
+     * baseline are applied here exactly as {@code aem-analyser:check} applies them, so the published
+     * page never lists a rule the project has muted or a finding the project has accepted. The
+     * baseline is only read, never written: generating documentation must not change the project.
      */
-    private AnalysisReport analysis() {
+    AnalysisReport analysis() {
         if (report != null) {
             return report;
         }
+        Path root = resolveRoot();
         try {
-            Path root = resolveRoot();
             getLog().info("AEM Code Analyser: analysing " + root + " for the site report");
             AemCodeAnalyser analyser = new DefaultAemCodeAnalyser();
-            report = analyser.analyze(buildContext(root));
+            AnalysisReport analysed = analyser.analyze(buildContext(root));
+            analysed = activeConfig.apply(analysed);
+            try {
+                analysed = filterBaseline(root, analysed);
+            } catch (MojoExecutionException e) {
+                // A broken baseline is a warning on a documentation page, not a failed site build.
+                getLog().warn("AEM Code Analyser: the site report could not apply the baseline: "
+                        + e.getMessage());
+            }
+            report = analysed;
         } catch (Exception e) {
             analysisFailure = e.getMessage() == null ? e.toString() : e.getMessage();
             getLog().warn("AEM Code Analyser: the site report could not analyse the project: "
                     + analysisFailure);
-            report = new AnalysisReport(resolveRoot(), Map.of(), List.of(), 0L);
+            report = new AnalysisReport(root, Map.of(), List.of(), 0L);
         }
         return report;
     }
