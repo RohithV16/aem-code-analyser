@@ -141,27 +141,31 @@ public final class McpTools {
                         + "remediation and fingerprint. Pass a fingerprint to explain_finding for "
                         + "the full rule context.",
                 objectSchema("root", "string",
-                        "Project or reactor root to analyse. Defaults to the root the server was started for."),
+                        "Project or reactor root to analyse. Defaults to the root the server was started for.",
+                        false),
                 this::analyse));
         dispatch.put(LIST_RULES, new Tool(LIST_RULES,
                 "List the rule catalogue (id, name, severity, type, tags, CWE, effort, one-line "
                         + "description). Optionally filter by tag (osgi, htl, security, performance, "
                         + "cloud, duplication, quality, dead-code).",
                 objectSchema("tag", "string",
-                        "Only rules carrying this tag, case-insensitive (e.g. 'security')."),
+                        "Only rules carrying this tag, case-insensitive (e.g. 'security').",
+                        false),
                 this::listRules));
         dispatch.put(EXPLAIN_RULE, new Tool(EXPLAIN_RULE,
                 "Explain one rule by id: full description, remediation, severity, type, tags, CWE, "
                         + "effort and documentation link. Use the ids returned by list_rules.",
                 objectSchema("id", "string",
-                        "Canonical rule id, e.g. AEM-DEAD-004 (case-insensitive)."),
+                        "Canonical rule id, e.g. AEM-DEAD-004 (case-insensitive).",
+                        true),
                 this::explainRule));
         dispatch.put(EXPLAIN_FINDING, new Tool(EXPLAIN_FINDING,
                 "Explain one finding by the fingerprint returned by analyse: its location, message, "
                         + "remediation and the full metadata of the rule that produced it. Runs an "
                         + "analysis of the server's project root once when no analyse call preceded it.",
                 objectSchema("fingerprint", "string",
-                        "The 16-character fingerprint returned with each finding by analyse."),
+                        "The 16-character fingerprint returned with each finding by analyse.",
+                        true),
                 this::explainFinding));
         // Unmodifiable but insertion-ordered: tools/list must be stable between runs.
         return java.util.Collections.unmodifiableMap(dispatch);
@@ -345,11 +349,16 @@ public final class McpTools {
         return json;
     }
 
-    private ObjectNode objectSchema(String property, String type, String description) {
+    private ObjectNode objectSchema(String property, String type, String description, boolean required) {
         ObjectNode schema = mapper.createObjectNode();
         schema.put("type", "object");
         ObjectNode properties = schema.putObject("properties");
         properties.putObject(property).put("type", type).put("description", description);
+        if (required) {
+            // The handler rejects a missing value with INVALID_PARAMS; a host validates the schema
+            // before calling, so a required argument that is not listed here is a broken contract.
+            schema.putArray("required").add(property);
+        }
         return schema;
     }
 

@@ -95,7 +95,17 @@ public final class McpServer {
         log.accept("[INFO] mcp: serving " + tools.names().size() + " tools on stdio (protocol "
                 + PROTOCOL_VERSION + ")");
         String line;
+        boolean firstLine = true;
         while ((line = reader.readLine()) != null) {
+            if (firstLine) {
+                firstLine = false;
+                // A UTF-8 BOM is stream framing, not request content. Windows editors and some
+                // proxies emit one; without this the first initialize becomes a parse error and
+                // the host never gets past the handshake.
+                if (!line.isEmpty() && line.charAt(0) == '\uFEFF') {
+                    line = line.substring(1);
+                }
+            }
             if (line.isBlank()) {
                 // A blank line carries no request; answering it would emit a frame no client asked for.
                 continue;
@@ -120,14 +130,21 @@ public final class McpServer {
             return error(null, PARSE_ERROR, "Parse error: " + McpTools.oneLine(e.getOriginalMessage()));
         }
         if (parsed == null || !parsed.isObject()) {
-            return error(null, INVALID_REQUEST,
-                    "Invalid request: expected one JSON-RPC object per line (batches are not supported).");
+            String detail = parsed != null && parsed.isArray()
+                    ? "batches are not supported"
+                    : "expected one JSON-RPC object per line";
+            return error(null, INVALID_REQUEST, "Invalid request: " + detail + ".");
         }
         return handle((ObjectNode) parsed);
     }
 
     private String handle(ObjectNode request) {
         JsonNode id = request.get("id");
+        if (id != null && !id.isNull() && !id.isTextual() && !id.isNumber()) {
+            // JSON-RPC 2.0 permits only a string, a number or null; echoing an object or array
+            // would produce a response no client can correlate. There is no valid id to echo.
+            return error(null, INVALID_REQUEST, "Invalid request: 'id' must be a string, a number or null.");
+        }
         boolean notification = id == null;
         if (!"2.0".equals(request.path("jsonrpc").asText())) {
             return notification ? null : error(id, INVALID_REQUEST, "Invalid request: 'jsonrpc' must be \"2.0\".");
@@ -143,13 +160,25 @@ public final class McpServer {
             return null;
         }
         return switch (method) {
-            case "initialize" -> success(id, initialize(request.path("params")));
+            case "initialize" -> initializeCall(id, request.path("params"));
             case "ping" -> success(id, mapper.createObjectNode());
             case "tools/list" -> success(id, toolsList());
             case "tools/call" -> toolsCall(id, request.get("params"));
             default -> notification ? null : error(id, METHOD_NOT_FOUND, "Method '" + method
                     + "' not found. Supported methods: initialize, ping, tools/list, tools/call.");
         };
+    }
+
+    /** Validates the handshake params a host is required to send before negotiating. */
+    private String initializeCall(JsonNode id, JsonNode params) {
+        if (!params.isMissingNode() && !params.isNull() && !params.isObject()) {
+            return error(id, INVALID_PARAMS, "Invalid params: initialize requires a params object.");
+        }
+        JsonNode version = params.get("protocolVersion");
+        if (version != null && !version.isNull() && !version.isTextual()) {
+            return error(id, INVALID_PARAMS, "Invalid params: 'protocolVersion' must be a string.");
+        }
+        return success(id, initialize(params));
     }
 
     private ObjectNode initialize(JsonNode params) {
