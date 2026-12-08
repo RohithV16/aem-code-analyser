@@ -66,16 +66,25 @@ public class CheckMojo extends AbstractAnalyserMojo {
         if (skipExecution()) {
             return;
         }
+        Path root = resolveRoot();
+        io.github.rohithv16.aem.analyser.core.api.AnalysisContext context;
+        try {
+            context = buildContext(root);
+        } catch (RuntimeException e) {
+            throw new MojoExecutionException("AEM Code Analyser failed: " + e.getMessage(), e);
+        }
+        // Issue #110: the committed `gate:` block is the default the CLI and the Gradle task apply.
+        // An explicit -Daem-analyser.* value still wins, because each field is seeded only while unset.
+        applyConfigGate(root);
         // Fail fast on a typo in the threshold instead of silently keeping the implicit gate.
         String threshold = normaliseFailOn(failOn);
-        Path root = resolveRoot();
         List<ReportFormat> reportFormats = resolvedFormats();
         getLog().info("AEM Code Analyser: analysing " + root);
 
         AnalysisReport report;
         try {
             AemCodeAnalyser analyser = new DefaultAemCodeAnalyser();
-            report = analyser.analyze(buildContext(root));
+            report = analyser.analyze(context);
         } catch (Exception e) {
             throw new MojoExecutionException("AEM Code Analyser failed: " + e.getMessage(), e);
         }
