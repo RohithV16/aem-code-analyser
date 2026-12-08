@@ -220,6 +220,14 @@ All notable changes to this project are documented here. The format follows
   JSON copied the zero-width value and told a dashboard to highlight nothing. `TextRegion` now
   normalises a same-line span to at least one character, so every format describes the same text.
 
+- **`-o out/aem.json` with two JSON formats is a usage error, not a silently lost report.** JSON,
+  SONAR and GITLAB all write `.json`, and the CLI matched the `-o` extension instead of the format,
+  so `-f JSON,SONAR -o out/aem.json` let the Sonar exporter replace the JSON report (20 bytes,
+  exit 0). Each `ReportFormat` now carries its canonical file name: a canonically named `-o` file goes
+  to that format and the others go to the parent directory, a sole format matching the extension
+  still gets the file, and a genuinely ambiguous path exits 2 naming the two formats and their
+  canonical names.
+
 ## [1.0.10] — 2026-11-16
 
 ### Added

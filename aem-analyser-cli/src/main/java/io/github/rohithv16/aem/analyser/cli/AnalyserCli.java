@@ -669,6 +669,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         // or the formats chosen, so a run with no flags behaves exactly like the pipeline's.
         applyConfigGate(config.gate(), effective.source());
         List<ReportFormat> reportFormats = parseFormats();
+        // One -o file cannot carry two formats that share its extension: fail as a usage error before
+        // the scan rather than after it, when the second report would have replaced the first (#135).
+        resolveReports(reportFormats);
         // Validated before the scan: an unknown --group-by is a usage error, not a post-analysis one.
         ConsoleGroupBy consoleGroupBy = consoleGroupBy();
         java.time.Clock reportClock = reportClock();
@@ -1573,31 +1576,122 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     }
 
     /**
+     * Every file format this run writes, in request order, plus the dashboard when it is enabled
+     * implicitly. Formats are unique: a repeated {@code -f JSON,JSON} writes one document.
+     */
+    private List<ReportFormat> plannedFileFormats(List<ReportFormat> reportFormats) {
+        List<ReportFormat> formats = new ArrayList<>();
+        for (ReportFormat format : reportFormats) {
+            if (format != ReportFormat.CONSOLE && !formats.contains(format)) {
+                formats.add(format);
+            }
+        }
+        // --html <path> wins over the default location; otherwise the dashboard is generated on
+        // every run unless explicitly disabled.
+        if (!noHtml && !formats.contains(ReportFormat.HTML)) {
+            formats.add(ReportFormat.HTML);
+        }
+        return formats;
+    }
+
+    /**
      * Resolves every report file before anything is rendered, so the console triage block can name
      * the files this run writes instead of leaving them to lines after the findings.
      */
     private List<ReportPlan> planReports(List<ReportFormat> reportFormats) throws IOException {
         List<ReportPlan> plans = new ArrayList<>();
-        for (ReportFormat reportFormat : reportFormats) {
-            plans.add(new ReportPlan(reportFormat, switch (reportFormat) {
-                case CONSOLE -> null;
-                case SARIF -> outputTarget("aem-analyser.sarif");
-                case SONAR -> outputTarget("sonar-aem-analyser-report.json");
-                case HTML -> htmlTarget();
-                case JSON -> outputTarget("aem-analyser-report.json");
-                case TEXT -> outputTarget("aem-analyser.txt");
-                case JUNIT -> outputTarget("aem-analyser-junit.xml");
-                case GITHUB -> outputTarget("github-annotations.txt");
-                case GITLAB -> outputTarget("gitlab-code-quality.json");
-                case AZURE -> outputTarget("azure-pipelines.log");
-            }));
-        }
-        if (!noHtml && !reportFormats.contains(ReportFormat.HTML)) {
-            // --html <path> wins over the default location; otherwise the dashboard is generated on
-            // every run unless explicitly disabled.
-            plans.add(new ReportPlan(ReportFormat.HTML, htmlTarget()));
+        for (ReportPlan plan : resolveReports(reportFormats)) {
+            Path parent = plan.target() == null ? null : plan.target().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            plans.add(plan);
         }
         return plans;
+    }
+
+    /**
+     * Pure path resolution for one run: it creates nothing, so the ambiguity check can fail as a
+     * usage error before the scan instead of after it.
+     *
+     * <p>One {@code -o} path cannot silently absorb two formats (#135). JSON, SONAR and GITLAB all
+     * end in {@code .json}, so the extension alone does not say which document {@code -o aem.json}
+     * names: the canonical file name does. Resolution is therefore:
+     * <ul>
+     *   <li>{@code -o} is a directory → every format writes its canonical name inside it;</li>
+     *   <li>{@code -o} names a format's canonical file (e.g. {@code sonar-aem-analyser-report.json})
+     *       → that format writes it, the others go to the parent directory under their own names;</li>
+     *   <li>{@code -o} names some other file whose extension only one requested format uses (e.g.
+     *       {@code -o build/aem.sarif -f SARIF}) → that format writes it;</li>
+     *   <li>{@code -o} names a file whose extension two requested formats share (e.g.
+     *       {@code -o out/aem.json -f JSON,SONAR}) → usage error naming the collision, because
+     *       writing both would silently replace one report with the other.</li>
+     * </ul>
+     */
+    private List<ReportPlan> resolveReports(List<ReportFormat> reportFormats) {
+        List<ReportFormat> formats = plannedFileFormats(reportFormats);
+        List<ReportPlan> plans = new ArrayList<>();
+        if (reportFormats.contains(ReportFormat.CONSOLE)) {
+            plans.add(new ReportPlan(ReportFormat.CONSOLE, null));
+        }
+
+        Path base = (outputDirectory != null ? outputDirectory : Path.of("target/aem-analyser"))
+                .toAbsolutePath().normalize();
+        if (!looksLikeReportFile(base)) {
+            for (ReportFormat format : formats) {
+                plans.add(new ReportPlan(format, base.resolve(format.defaultFileName())));
+            }
+            return plans;
+        }
+
+        Path parent = base.getParent() != null ? base.getParent() : base;
+        List<ReportFormat> resolvedViaBase = new ArrayList<>();
+        for (ReportFormat format : formats) {
+            if (format == ReportFormat.HTML && htmlReport != null && !htmlReport.isBlank()) {
+                plans.add(new ReportPlan(format, Path.of(htmlReport).toAbsolutePath().normalize()));
+            } else {
+                resolvedViaBase.add(format);
+            }
+        }
+
+        String baseName = base.getFileName().toString();
+        ReportFormat named = resolvedViaBase.stream()
+                .filter(format -> baseName.equals(format.defaultFileName()))
+                .findFirst().orElse(null);
+        String extension = extensionOf(base);
+        List<ReportFormat> sameExtension = resolvedViaBase.stream()
+                .filter(format -> extension.equals(extensionOf(Path.of(format.defaultFileName()))))
+                .toList();
+        ReportFormat owner;
+        if (named != null) {
+            owner = named;
+        } else if (sameExtension.size() == 1) {
+            owner = sameExtension.get(0);
+        } else if (sameExtension.size() > 1) {
+            throw new IllegalArgumentException("Ambiguous -o " + displayPath(base) + ": "
+                    + formatNames(sameExtension) + " all write a ." + extension + " report, so one "
+                    + "path cannot name more than one of them. Name the file canonically ("
+                    + canonicalNames(sameExtension) + ") or pass a directory.");
+        } else {
+            owner = null;
+        }
+        for (ReportFormat format : resolvedViaBase) {
+            Path target = format == owner ? base : parent.resolve(format.defaultFileName());
+            plans.add(new ReportPlan(format, target));
+        }
+        return plans;
+    }
+
+    private static String formatNames(List<ReportFormat> formats) {
+        List<String> names = new ArrayList<>();
+        formats.forEach(format -> names.add(format.name()));
+        return String.join(", ", names);
+    }
+
+    private static String canonicalNames(List<ReportFormat> formats) {
+        List<String> names = new ArrayList<>();
+        formats.forEach(format -> names.add(format.defaultFileName()));
+        return String.join(" or ", names);
     }
 
     private void export(AnalysisReport report, List<ReportFormat> reportFormats,
@@ -1678,14 +1772,6 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         return absolute.startsWith(cwd) ? cwd.relativize(absolute).toString() : absolute.toString();
     }
 
-    /** Destination for the HTML dashboard: an explicit --html path, else the output directory. */
-    private Path htmlTarget() throws IOException {
-        if (htmlReport != null && !htmlReport.isBlank()) {
-            return Path.of(htmlReport).toAbsolutePath().normalize();
-        }
-        return outputTarget("aem-analyser-report.html");
-    }
-
     private void writeHtmlReport(AnalysisReport report,
                                  List<io.github.rohithv16.aem.analyser.core.history.RunSummary> history,
                                  Path target, java.time.Clock reportClock) throws IOException,
@@ -1699,30 +1785,6 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
                     .export(report, writer);
         }
         progress("HTML report written to " + target);
-    }
-
-    /**
-     * Resolves where one report file is written.
-     *
-     * <p>{@code -o} accepts either a directory or a file path. A path whose extension names a report
-     * format is written as that file; anything else is a directory, so {@code -o out} keeps working.
-     * When {@code -o} names a file for a <em>different</em> format (e.g. {@code -f SARIF,HTML}), the
-     * other reports go to the parent directory instead of fighting over one path.
-     */
-    private Path outputTarget(String fileName) throws IOException {
-        Path base = (outputDirectory != null ? outputDirectory : Path.of("target/aem-analyser"))
-                .toAbsolutePath().normalize();
-        if (!looksLikeReportFile(base)) {
-            return Files.createDirectories(base).resolve(fileName);
-        }
-        Path parent = base.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        if (extensionOf(base).equals(extensionOf(Path.of(fileName)))) {
-            return base;
-        }
-        return (parent != null ? parent : base).resolve(fileName);
     }
 
     /** Extensions a {@code -o} path may carry to be read as a file rather than a directory. */

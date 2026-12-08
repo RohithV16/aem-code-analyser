@@ -2,7 +2,7 @@
  {
   "id": "/",
   "kind": "page",
-  "text": "AEM Code Analyser reads the whole AEM reactor at once — Java, HTL, OSGi configuration, client libraries and content packages — and reports dead code, orphaned configuration, duplicate endpoints and the patterns that break on AEM as a Cloud Service. AEM static analysis · Java 21 · 38 rules Findings that only appear across modules. AEM Code Analyser reads the whole reactor at once — Java, HTL, OSGi configuration …",
+  "text": "AEM Code Analyser reads the whole AEM reactor at once — Java, HTL, OSGi configuration, client libraries and content packages — and reports dead code, orphaned configuration, duplicate endpoints and the patterns that break on AEM as a Cloud Service. AEM static analysis · Java 21 · 43 rules Findings that only appear across modules. AEM Code Analyser reads the whole reactor at once — Java, HTL, OSGi configuration …",
   "title": "Whole-project static analysis for AEM",
   "url": "/"
  },
@@ -212,7 +212,7 @@
  {
   "id": "/getting-started/#gate",
   "kind": "section",
-  "text": "4 · Gate a pull request 4 · Gate a pull request Switch the goal from report to check when the report should decide whether the build passes. pom.xml · fail on errors, not warnings verify check ERROR Exit codes Code Meaning 0 Analysis completed and nothing tripped the gate. --fail-on NONE forces this. 1 The gate failed: at least one ERROR finding (the default), anything at or above --fail-on , --fail-on-warning , or …",
+  "text": "4 · Gate a pull request 4 · Gate a pull request Switch the goal from report to check when the report should decide whether the build passes. pom.xml · fail on errors, not warnings verify check ERROR Exit codes Code Meaning 0 Analysis completed and nothing tripped the gate. --fail-on NONE disables the severity gate; the quality thresholds still apply. 1 The gate failed: at least one ERROR finding (the default) …",
   "title": "Getting started — 4 · Gate a pull request",
   "url": "/getting-started/#gate"
  },
@@ -632,7 +632,7 @@
  {
   "id": "/reference/#exit-codes",
   "kind": "section",
-  "text": "Exit codes Exit codes Code Meaning 0 Analysis completed and the gate passed. --fail-on NONE always exits 0 unless a coverage or duplication threshold trips. 1 The gate failed — any ERROR-severity finding by default, anything at or above --fail-on , --fail-on-warning , or a --min-coverage / --max-duplication / --max-warnings breach. 2 Usage error or the analysis could not run — an unknown flag or format, a malformed …",
+  "text": "Exit codes Exit codes Code Meaning 0 Analysis completed and the gate passed. --fail-on NONE disables the severity gate, but a --min-coverage , --max-duplication or --max-warnings breach still exits 1. 1 The gate failed — any ERROR-severity finding by default, anything at or above --fail-on , --fail-on-warning , or a --min-coverage / --max-duplication / --max-warnings breach. 2 Usage error or the analysis could not …",
   "title": "CLI reference — Exit codes",
   "url": "/reference/#exit-codes"
  },
@@ -912,7 +912,7 @@
  {
   "id": "AEM-PERF-004",
   "kind": "rule",
-  "text": "aem-perf-004 unboundedquery jcr/oak query has no limit and may scan an unbounded result set. performance query warning add a result limit (p.limit / query limit) to bound the query. an unbounded query result can be enormous on a content repository that grows daily. it is the usual cause of a slow component that only shows up in production. bound the result set with p.limit (or limit in jcr-sql2) and paginate with p.offset. report the total separately with p.guesstotal rather than materialising every hit. perf",
+  "text": "aem-perf-004 unboundedquery jcr/oak query has no limit and may scan an unbounded result set. performance query warning bound the result set with query.setlimit(n), a query limit clause, or p.limit in the query builder params. an unbounded query result can be enormous on a content repository that grows daily. it is the usual cause of a slow component that only shows up in production. bound the result set with query.setlimit(n) or a limit clause in jcr-sql2, and with p.limit for query builder, then paginate with p.offset. report the total separately with p.guesstotal rather than materialising …",
   "title": "AEM-PERF-004 UnboundedQuery",
   "url": "/issues/#aem-perf-004"
  },
