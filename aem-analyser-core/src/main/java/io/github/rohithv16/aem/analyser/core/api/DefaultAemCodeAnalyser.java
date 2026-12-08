@@ -63,7 +63,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                 io.github.rohithv16.aem.analyser.core.discovery.FileInventory.scan(
                         context.projectRoot(), diagnostics);
         // Content-hash parse cache: an unchanged file is parsed once per machine. Rules still see
-        // the whole graph, so a hit cannot drop a finding the way --changed-only can.
+        // the whole graph, so a hit is indistinguishable from a parse.
         io.github.rohithv16.aem.analyser.core.parser.cache.ParseCache parseCache =
                 context.enableCache()
                         ? io.github.rohithv16.aem.analyser.core.parser.cache.ParseCache.forProject(
@@ -155,8 +155,9 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             budget.check("duplicate detection");
 
             // ── Embedded SonarSource Java Analysis ───────────────────────────────
-            // The Sonar pass consumes discovery's Java file set and the run's filters, so
-            // --changed-only/--max-file-size mean the same thing here as in every other phase.
+            // The Sonar pass consumes discovery's Java file set and the run's size filter, so
+            // --max-file-size means the same thing here as in every other phase; --changed-only is
+            // applied to the report afterwards, like every other producer.
             if (context.enableSonar()) {
                 phaseStart = System.nanoTime();
                 var sonarScanner = new io.github.rohithv16.aem.analyser.core.sonar.SonarJavaScanner(

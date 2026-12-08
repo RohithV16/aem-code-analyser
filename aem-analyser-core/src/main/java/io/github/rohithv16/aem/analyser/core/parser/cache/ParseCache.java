@@ -32,7 +32,8 @@ import java.util.stream.Stream;
  * different modules must not evict each other), and validated against the analyser version, the
  * cache schema and {@code --max-file-size}. A hit returns the exact {@code JavaSourceParseResult},
  * HTL rows or OSGi definition the parser would have produced, so <strong>rules still evaluate the
- * whole graph</strong>: unlike {@code --changed-only}, a cache hit never drops a finding.</p>
+ * whole graph</strong>: a cache hit is indistinguishable from a parse, so it can never change a
+ * finding.</p>
  *
  * <p>Any unreadable or malformed entry is a miss, never a failure: the cache is an optimisation and
  * the analysis result must not depend on its health. {@code --no-cache} disables reads and
@@ -187,8 +188,7 @@ public final class ParseCache {
     /**
      * Removes entries this run never consulted, so a deleted or renamed file does not keep its
      * parse result forever, and sweeps up temp files a crashed write left behind. Only meaningful
-     * for a full run; a {@code --changed-only} run sees a subset of files and must not delete
-     * everything else.
+     * for a full run: a future partial-scan mode must not delete entries it never consulted.
      *
      * @return number of entries removed
      */

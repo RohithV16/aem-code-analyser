@@ -132,7 +132,7 @@ public abstract class AbstractAnalyserMojo extends AbstractMojo {
     @Parameter(property = "aem-analyser.baselineReport", defaultValue = "false")
     protected boolean baselineReport;
 
-    /** Analyse only files changed in Git (fast pre-filter; combine with {@link #since}). */
+    /** Report only files changed in Git (the whole tree is still parsed; combine with {@link #since}). */
     @Parameter(property = "aem-analyser.changedOnly", defaultValue = "false")
     protected boolean changedOnly;
 
