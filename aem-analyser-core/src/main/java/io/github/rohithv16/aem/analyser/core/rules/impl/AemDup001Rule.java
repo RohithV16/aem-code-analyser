@@ -30,10 +30,38 @@ import java.util.Set;
  * <p>Sling treats {@code sling.servlet.selectors}, {@code extensions} and {@code methods} as sets
  * of alternatives: a servlet registered for selectors {@code {a,b}} serves
  * {@code resourceType.b.html} exactly like one registered for {@code {b}}, so the collision test is
- * set intersection per dimension, never equality of the joined lists. An omitted list is the
- * Sling default entry (no selector, no extension) and only collides with the same omission.
+ * set intersection per dimension, never equality of the joined lists.
+ *
+ * <p>Each dimension has its own Sling default, and they are not interchangeable:
+ * <ul>
+ *   <li>{@code sling.servlet.methods} — an absent value is <em>not</em> "no method": Sling binds
+ *       the servlet to {@code GET} and {@code HEAD}
+ *       ({@code ServletResourceProviderFactory.DEFAULT_SERVLET_METHODS}; the reference
+ *       documentation: "If this property is missing, the value defaults to GET and HEAD,
+ *       regardless of which methods are actually implemented/handled by the servlet"). A declared
+ *       {@code *} is the only value meaning every method. Hence {@code methods=GET} and an omitted
+ *       {@code methods} are the same registration. The analyser follows the documented contract
+ *       unconditionally: {@code ServletResourceProviderFactory} only substitutes the GET/HEAD set
+ *       when the servlet declares no extensions and no paths, and otherwise leaves the registration
+ *       method-less (wider than the documentation promises), so the narrower documented default is
+ *       the safe reading.</li>
+ *   <li>{@code sling.servlet.selectors} / {@code sling.servlet.extensions} — an absent value is the
+ *       registration with no selector resp. no extension segment, which Sling resolves only for a
+ *       request without one ({@code ServletResourceProviderFactory.addByType} maps an empty
+ *       selector list to a single {@code null} entry that adds no segment). Those are not
+ *       wildcards: they collide with the same omission, not with a named selector or extension.</li>
+ * </ul>
+ * The defaults are only applied to resourceType registrations; a path registration ignores
+ * selectors/extensions/methods entirely unless {@code sling.servlet.paths.strict} is set, so path
+ * conflicts are compared on the path alone.
  */
 public final class AemDup001Rule implements RuleEvaluator {
+
+    /** Sling's default for an absent {@code sling.servlet.methods}. */
+    private static final Set<String> DEFAULT_METHODS = Set.of("GET", "HEAD");
+
+    /** The one {@code sling.servlet.methods} value that binds a servlet to every method. */
+    private static final String ALL_METHODS = "*";
 
     @Override
     public String getRuleId() {
@@ -210,14 +238,36 @@ public final class AemDup001Rule implements RuleEvaluator {
 
         // Only an explicit list entry is an alternative; a path-only servlet declares no resourceType.
         return new ServletRegistration(component, paths, new LinkedHashSet<>(resourceTypes),
-                alternatives(selectors), alternatives(extensions), alternatives(methods), ranking);
+                alternatives(selectors), alternatives(extensions), methodAlternatives(methods), ranking);
     }
 
-    /** An absent list is Sling's default entry, represented by the empty string. */
+    /**
+     * An absent selector/extension list is the registration without that URL segment, represented by
+     * the empty string: Sling resolves it for requests that carry no selector/extension and not for
+     * requests that do, so it must not be widened into a wildcard.
+     */
     private Set<String> alternatives(List<String> values) {
         LinkedHashSet<String> set = new LinkedHashSet<>(values);
         if (set.isEmpty()) {
             set.add("");
+        }
+        return set;
+    }
+
+    /**
+     * The request methods Sling binds this registration to.
+     *
+     * <p>An absent {@code sling.servlet.methods} is not "no method": Sling defaults it to GET and
+     * HEAD, so it overlaps a declaration of GET. {@code *} is the only all-methods value and is kept
+     * as a wildcard for the intersection.
+     */
+    private Set<String> methodAlternatives(List<String> declared) {
+        if (declared.isEmpty()) {
+            return new LinkedHashSet<>(DEFAULT_METHODS);
+        }
+        LinkedHashSet<String> set = new LinkedHashSet<>(declared);
+        if (set.contains(ALL_METHODS)) {
+            return new LinkedHashSet<>(List.of(ALL_METHODS));
         }
         return set;
     }
@@ -268,7 +318,7 @@ public final class AemDup001Rule implements RuleEvaluator {
             Set<String> resourceTypes = intersect(first.resourceTypes, other.resourceTypes);
             Set<String> selectors = intersect(first.selectors, other.selectors);
             Set<String> extensions = intersect(first.extensions, other.extensions);
-            Set<String> methods = intersect(first.methods, other.methods);
+            Set<String> methods = intersectMethods(first.methods, other.methods);
             if (resourceTypes.isEmpty() || selectors.isEmpty() || extensions.isEmpty() || methods.isEmpty()) {
                 return null;
             }
@@ -291,6 +341,17 @@ public final class AemDup001Rule implements RuleEvaluator {
             return shared;
         }
 
+        /** Intersects the method sets, where {@code *} overlaps every declared method. */
+        private static Set<String> intersectMethods(Set<String> first, Set<String> other) {
+            if (first.contains(ALL_METHODS)) {
+                return new LinkedHashSet<>(other);
+            }
+            if (other.contains(ALL_METHODS)) {
+                return new LinkedHashSet<>(first);
+            }
+            return intersect(first, other);
+        }
+
         String describeResourceTypes() {
             List<String> sorted = sorted(resourceTypes);
             return sorted.size() == 1
@@ -307,6 +368,9 @@ public final class AemDup001Rule implements RuleEvaluator {
             List<String> sorted = sorted(values);
             if (sorted.size() == 1 && sorted.get(0).isEmpty()) {
                 return "the default " + dimension;
+            }
+            if (sorted.size() == 1 && ALL_METHODS.equals(sorted.get(0))) {
+                return "any " + dimension;
             }
             return dimension + "(s) '" + String.join("', '", sorted) + "'";
         }
