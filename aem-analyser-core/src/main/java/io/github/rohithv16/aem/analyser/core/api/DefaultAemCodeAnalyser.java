@@ -101,22 +101,12 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                 }
                 var htlResult = htlScanner.scan(inventory, module.moduleDirectory(), diagnostics,
                         context.maxFileSizeBytes(), parseCache);
-                htlResult.usages().stream()
-                        .filter(usage -> isChanged(context, usage.filePath()))
-                        .forEach(htlUsages::add);
-                htlResult.unsafeContexts().stream()
-                        .filter(finding -> isChanged(context, finding.filePath()))
-                        .forEach(htlUnsafeContexts::add);
-                htlResult.includes().stream()
-                        .filter(ref -> isChanged(context, ref.filePath()))
-                        .forEach(htlIncludes::add);
-                htlResult.resources().stream()
-                        .filter(ref -> isChanged(context, ref.filePath()))
-                        .forEach(htlResources::add);
-                compScanner.scanDirectory(inventory, module.moduleDirectory(), diagnostics,
-                                context.maxFileSizeBytes()).stream()
-                        .filter(component -> isChanged(context, component.contentXml()))
-                        .forEach(cqComponents::add);
+                htlUsages.addAll(htlResult.usages());
+                htlUnsafeContexts.addAll(htlResult.unsafeContexts());
+                htlIncludes.addAll(htlResult.includes());
+                htlResources.addAll(htlResult.resources());
+                cqComponents.addAll(compScanner.scanDirectory(inventory, module.moduleDirectory(), diagnostics,
+                        context.maxFileSizeBytes()));
             }
             phases.put("htl", elapsedMillis(phaseStart));
             budget.check("HTL and component scanning");
@@ -187,6 +177,21 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                     .thenComparing(v -> v.region().startLine())
                     .thenComparing(Violation::ruleId));
             violations = deduplicate(violations);
+            // --changed-only narrows the REPORT, never the parse or the graph: a finding in a changed
+            // file often rests on evidence (a binding, a reference, a constants class) that lives in
+            // an unchanged one, so parsing only the changed files invents findings AND hides them.
+            // The count of findings the scope dropped is kept so the run can say how much it hid.
+            int scopedOut = 0;
+            if (!context.changedFiles().isEmpty()) {
+                List<Violation> inScope = new ArrayList<>(violations.size());
+                for (Violation violation : violations) {
+                    if (isChangedViolation(context, violation.filePath())) {
+                        inScope.add(violation);
+                    }
+                }
+                scopedOut = violations.size() - inScope.size();
+                violations = inScope;
+            }
             // Annotate inline directives instead of dropping the findings: the actionable list is
             // split off below so gate counts and the exit code stay identical, while the accepted
             // ones stay in the report for exporters that can express a suppression (#17).
@@ -206,8 +211,9 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             phases.put("coverage", elapsedMillis(phaseStart));
             budget.check("coverage discovery");
 
-            // A changed-only run sees a subset of the tree; pruning from it would delete the
-            // parse results of every file it did not look at.
+            // A changed-only run now consults every entry (it parses the whole tree), but pruning
+            // stays tied to a full run: it is the conservative half of the cache contract and a
+            // future partial-scan mode must not be able to delete entries it never read.
             if (parseCache.isEnabled() && context.changedFiles().isEmpty()) {
                 parseCache.prune();
             }
@@ -218,7 +224,8 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                     violations, durationMillis, coverageReport, codeMetrics, diagnostics.diagnostics())
                     .withAcceptedViolations(acceptedByDirective)
                     .withPhaseMillis(phases)
-                    .withCacheSummary(parseCache.isEnabled() ? parseCache.summary() : null);
+                    .withCacheSummary(parseCache.isEnabled() ? parseCache.summary() : null)
+                    .withScopedOutViolations(scopedOut);
         } catch (AnalysisTimeout timeout) {
             // An incomplete run is not a verdict: the CLI exits non-zero and never prints a gate
             // result, so a truncated scan cannot be mistaken for a clean one.
@@ -272,16 +279,15 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
 
     /**
      * The Java files Sonar may analyse: the same inventory the AEM rules parse, minus test sources
-     * (Sonar has always been main-source only), narrowed by {@code --changed-only} and the size cap.
+     * (Sonar has always been main-source only) and the size cap. {@code --changed-only} is applied to
+     * the report, not here: narrowing the analysed set would hide the cross-file evidence a finding
+     * in a changed file depends on.
      */
     private static List<Path> sonarJavaFiles(AnalysisContext context,
                                              io.github.rohithv16.aem.analyser.core.discovery.FileInventory inventory) {
         List<Path> files = new ArrayList<>();
         for (Path file : inventory.javaFiles()) {
             if (file.toString().replace('\\', '/').contains("/src/test/")) {
-                continue;
-            }
-            if (!isChanged(context, file)) {
                 continue;
             }
             try {
@@ -333,7 +339,7 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
                         if (Files.size(file) > context.maxFileSizeBytes()) {
                             diagnostics.add(io.github.rohithv16.aem.analyser.core.model.report.DiagnosticKind.FILE_TOO_LARGE,
                                     file, "exceeds " + io.github.rohithv16.aem.analyser.core.util.ByteSize.formatLimit(context.maxFileSizeBytes()));
-                        } else if (isChanged(context, file)) {
+                        } else {
                             javaFiles.add(file);
                         }
                     } catch (IOException e) {
@@ -411,9 +417,6 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
             }
             for (Path configPath : module.osgiConfigPaths()) {
                 if (ignoredConfigs.matches(configPath)) {
-                    continue;
-                }
-                if (!isChanged(context, configPath)) {
                     continue;
                 }
                 try {
@@ -532,18 +535,20 @@ public final class DefaultAemCodeAnalyser implements AemCodeAnalyser {
     }
 
     /**
-     * Changed-only fast path: when a filter is supplied, files outside it are never parsed.
+     * Changed-only scoping is a <em>report</em> filter. Every file is still parsed and the whole graph
+     * is still built: a partial parse cannot answer questions about a changed file that depend on
+     * unchanged ones (an annotation value folded from a constants class, a class that exists, a
+     * component that binds a PID).
      */
-    private static boolean isChanged(AnalysisContext context, Path file) {
-        if (context.changedFiles().isEmpty() || file == null) {
+    private static boolean isChangedViolation(AnalysisContext context, String filePath) {
+        if (context.changedFiles().isEmpty() || filePath == null || filePath.isBlank()) {
             return true;
         }
-        String relative = context.projectRoot().relativize(file.toAbsolutePath().normalize())
-                .toString().replace('\\', '/');
+        String normalized = filePath.replace('\\', '/').replaceAll("^/+", "");
         for (String candidate : context.changedFiles()) {
-            String normalized = candidate.replace('\\', '/');
-            if (relative.equals(normalized) || relative.endsWith("/" + normalized)
-                    || normalized.endsWith("/" + relative)) {
+            String changed = candidate.replace('\\', '/').replaceAll("^/+", "");
+            if (normalized.equals(changed) || normalized.endsWith("/" + changed)
+                    || changed.endsWith("/" + normalized)) {
                 return true;
             }
         }

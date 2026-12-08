@@ -146,7 +146,7 @@ and offers a persistent dark mode, print stylesheet and keyboard-accessible tabs
 | `--dependency-jars <paths>` | — | JARs/directories for external PID suppression. |
 | `--config <file>` | `.aem-analyser.yml` | Project configuration YAML. |
 | `--severity <RULE=SEVERITY>` | — | Per-rule override for one run (`ERROR`, `WARNING`, `INFO`, `OFF`); repeatable, wins over the config file, unknown ids rejected. |
-| `--changed-only` | off | Analyse only files changed in Git. |
+| `--changed-only` | off | Report only files and lines changed in Git. The whole tree is still parsed, so a changed file is judged on the full graph; findings in unchanged files are withheld and counted. |
 | `--since <ref>` | — | Git ref/commit to compare against (implies changed-only). |
 | `--fix` | off | Apply safe automated fixes, then re-analyse. |
 | `--fix-dry-run` | off | Preview fixes without writing. |

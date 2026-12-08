@@ -198,7 +198,9 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
     private String sonarRules;
 
     @Option(names = {"--changed-only"},
-            description = "Scan only files and lines modified in Git.")
+            description = "Report only files and lines modified in Git. The whole tree is still parsed,"
+                    + " so a changed file is judged on the full graph; findings in unchanged files are"
+                    + " withheld and counted on stderr.")
     private boolean changedOnly;
 
     @Option(names = {"--since"},
@@ -1519,14 +1521,27 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
                         + " scoping violations to changed files and lines.%n",
                         diffResult.changedFiles().size());
                 List<Violation> filtered = report.violations().stream()
-                        .filter(v -> diffResult.matches(v.filePath(), v.region() != null ? v.region().startLine() : 0))
+                        .filter(v -> inChangedScope(diffResult, v))
                         .toList();
+                int withheld = report.scopedOutViolations() + (report.violations().size() - filtered.size());
                 report = report.withViolations(filtered);
+                if (withheld > 0) {
+                    progress("[INFO] " + withheld + " finding(s) outside the changed files and lines"
+                            + " were withheld by --changed-only; a full scan reports them.");
+                }
             } else {
                 progress("[INFO] Directory is not a git repository or git command failed; proceeding with full scan.");
             }
         }
         return report;
+    }
+
+    /**
+     * Whether a finding belongs to the changed scope.
+     */
+    private static boolean inChangedScope(GitDiffResolver.GitDiffResult diffResult, Violation violation) {
+        return diffResult.matches(violation.filePath(),
+                violation.region() != null ? violation.region().startLine() : 0);
     }
 
     /**

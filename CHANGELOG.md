@@ -138,6 +138,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`--changed-only` is a report scope, not a parse scope.** Narrowing the parse to the changed
+  files made the run answer questions about those files from a partial graph: a changed HTL template
+  that references a model in an unchanged Java file was reported as referencing a class that does
+  not exist (`AEM-DEAD-004`, an error, so the gate failed on a correct change), and a component whose
+  `configurationPid` is folded from an unchanged constants class no longer bound its configuration.
+  The whole tree is now parsed (the content-hash cache keeps that cheap) and the scope is applied to
+  the report, so a scoped run agrees with a full run about every file it reports. Findings in
+  unchanged files are still withheld, but the run now says how many — on stderr for the CLI and as a
+  warning from the Maven plugin — instead of looking clean.
+
 - **The parse cache sweeps temp files an interrupted write left behind.** A killed run could leave
   `<key>.json.tmp` in the cache directory forever, and two analyser processes sharing one workspace
   (a CI matrix, an IDE run beside `mvn verify`) could interleave into the same temp name and move a

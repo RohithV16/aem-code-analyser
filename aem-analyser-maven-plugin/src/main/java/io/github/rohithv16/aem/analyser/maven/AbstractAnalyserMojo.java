@@ -470,6 +470,13 @@ public abstract class AbstractAnalyserMojo extends AbstractMojo {
     }
 
     protected void logDiagnostics(AnalysisReport report) {
+        if (report.scopedOutViolations() > 0) {
+            // A scoped run must not look clean without saying what it left out: the findings it
+            // withheld are real (the whole tree was parsed) and a full run reports them.
+            getLog().warn("AEM Code Analyser: " + report.scopedOutViolations()
+                    + " finding(s) outside the changed files were withheld by changed-only;"
+                    + " a full scan reports them.");
+        }
         if (!verbose || report.diagnostics().isEmpty()) {
             return;
         }
@@ -615,7 +622,7 @@ public abstract class AbstractAnalyserMojo extends AbstractMojo {
                 // the whole run, not to one module, so they stay empty here.
                 AnalysisReport moduleReport = new AnalysisReport(root, report.scanStatistics(), findings,
                         report.durationMillis(), report.coverageReport(), report.codeMetrics(),
-                        report.diagnostics(), null, acceptedFindings, Map.of(), null);
+                        report.diagnostics(), null, acceptedFindings, Map.of(), null, 0);
                 Path moduleDirectory = modulesDirectory.resolve(directoryName(moduleId));
                 Files.createDirectories(moduleDirectory);
                 for (ReportFormat format : formats) {
