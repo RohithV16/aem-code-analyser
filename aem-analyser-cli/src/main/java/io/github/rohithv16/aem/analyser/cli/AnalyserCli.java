@@ -558,10 +558,14 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         // same --severity layer. Reading only the registry defaults made the catalogue disagree with
         // the report it explains.
         EffectiveConfig effective;
+        Path root = resolveProjectRoot();
         try {
-            effective = loadConfig(resolveProjectRoot());
+            effective = loadConfig(root);
         } catch (IOException e) {
-            error("Could not read configuration: " + e.getMessage());
+            // The same sentence an analysis run prints: introspection must not leak Jackson's
+            // reference chain just because it reads the config through a different command (#108).
+            error(FailureMessage.configuration(configurationPath(root), e));
+            debugTrace(e);
             return OptionalInt.of(2);
         } catch (IllegalArgumentException e) {
             error(e.getMessage());

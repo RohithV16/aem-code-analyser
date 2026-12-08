@@ -100,6 +100,27 @@ class AnalyserCliFailureTest {
         assertFalse(run.errors().contains("Allowed top-level keys"), text(run));
     }
 
+    @Test
+    void metaCommandsExplainAnUnreadableConfigLikeAnAnalysisRun(@TempDir Path project) throws Exception {
+        CliTestSupport.writeMinimalProject(project);
+        Path config = project.resolve("typo.yml");
+        Files.writeString(config, "rules:\n  AEM-SEC-001:\n    enabledd: false\n");
+
+        CliTestSupport.Run list = CliTestSupport.runArgs("--config", config.toString(),
+                project.toString(), "--list-rules");
+        CliTestSupport.Run explain = CliTestSupport.runArgs("--config", config.toString(),
+                project.toString(), "--explain", "AEM-SEC-001");
+
+        for (CliTestSupport.Run run : new CliTestSupport.Run[] {list, explain}) {
+            assertEquals(2, run.exitCode(), text(run));
+            assertTrue(run.errors().contains("unknown setting 'enabledd' for rule AEM-SEC-001"),
+                    text(run));
+            assertFalse(run.errors().contains("RuleOverride"), text(run));
+            assertFalse(run.errors().contains("reference chain"), text(run));
+            assertFalse(run.errors().contains("at [Source"), text(run));
+        }
+    }
+
     /** The mapping form the message recommends is accepted, so the advice is executable. */
     @Test
     void theRecommendedRuleMappingFormIsAccepted(@TempDir Path project) throws Exception {
