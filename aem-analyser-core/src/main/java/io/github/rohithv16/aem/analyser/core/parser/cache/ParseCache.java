@@ -43,6 +43,15 @@ public final class ParseCache {
     /** Bump when the stored shape or the parser semantics change. */
     public static final int SCHEMA = 2;
 
+    /**
+     * A temp file older than this was abandoned by an interrupted or killed writer: a write takes
+     * milliseconds, so anything this old is not being written by a live sibling process.
+     */
+    static final long STALE_TMP_MILLIS = 60_000L;
+
+    /** Distinguishes concurrent writers inside one JVM; the pid distinguishes processes. */
+    private static final AtomicInteger TEMP_SEQUENCE = new AtomicInteger();
+
     static final String KIND_JAVA = "java";
     static final String KIND_HTL = "htl";
     static final String KIND_CONFIG = "config";
@@ -177,8 +186,9 @@ public final class ParseCache {
 
     /**
      * Removes entries this run never consulted, so a deleted or renamed file does not keep its
-     * parse result forever. Only meaningful for a full run; a {@code --changed-only} run sees a
-     * subset of files and must not delete everything else.
+     * parse result forever, and sweeps up temp files a crashed write left behind. Only meaningful
+     * for a full run; a {@code --changed-only} run sees a subset of files and must not delete
+     * everything else.
      *
      * @return number of entries removed
      */
@@ -187,9 +197,24 @@ public final class ParseCache {
             return 0;
         }
         int removed = 0;
+        long staleTmpBefore = System.currentTimeMillis() - STALE_TMP_MILLIS;
         try (Stream<Path> stream = Files.list(directory)) {
             for (Path entry : stream.toList()) {
                 String name = entry.getFileName().toString();
+                if (name.endsWith(".tmp")) {
+                    // An interrupted write leaves "<key>.json.<pid>-<n>.tmp" behind. Nothing ever
+                    // reads it, so it is only junk — but a concurrent run may be writing one right
+                    // now, so only sweep files that are old enough to be abandoned.
+                    try {
+                        if (Files.getLastModifiedTime(entry).toMillis() < staleTmpBefore
+                                && Files.deleteIfExists(entry)) {
+                            removed++;
+                        }
+                    } catch (IOException ignored) {
+                        // best-effort: the next full run tries again
+                    }
+                    continue;
+                }
                 if (!name.endsWith(".json") || used.contains(name.substring(0, name.length() - 5))) {
                     continue;
                 }
@@ -254,13 +279,21 @@ public final class ParseCache {
             ParseCacheCodec.Entry entry = new ParseCacheCodec.Entry(SCHEMA, version, IMPLEMENTATION,
                     maxFileSizeBytes, normalized.toString(), kind, mapper.valueToTree(data));
             Path target = directory.resolve(key + ".json");
-            Path tmp = directory.resolve(key + ".json.tmp");
-            mapper.writeValue(tmp.toFile(), entry);
+            // A temp name unique per writer: two analyser processes sharing one workspace (a CI
+            // matrix, an IDE run beside `mvn verify`) must not interleave into the same temp file,
+            // which would move a half-written entry into place.
+            Path tmp = directory.resolve(key + ".json."
+                    + ProcessHandle.current().pid() + "-" + TEMP_SEQUENCE.incrementAndGet() + ".tmp");
             try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                mapper.writeValue(tmp.toFile(), entry);
+                try {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
             }
         } catch (IOException | RuntimeException ignored) {
             // A cache that cannot be written must not fail the analysis.

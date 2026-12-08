@@ -138,6 +138,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The parse cache sweeps temp files an interrupted write left behind.** A killed run could leave
+  `<key>.json.tmp` in the cache directory forever, and two analyser processes sharing one workspace
+  (a CI matrix, an IDE run beside `mvn verify`) could interleave into the same temp name and move a
+  half-written entry into place. Temp names are now unique per writer (pid + sequence) and a full
+  run's prune sweeps abandoned ones (older than a minute, so a live writer's file is left alone).
+
 - **AEM-PERF-004 reads the query as written, not as spelled.** The query text may now live in a
   `static final` constant, a local `String` or a `+` concatenation of those (a request parameter still
   records nothing, so no query is invented), and boundedness is a `LIMIT <n>` / `maxResults` clause
