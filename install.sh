@@ -89,6 +89,15 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$PREFIX" ] || die "--prefix cannot be empty"
+# A relative prefix would bake a relative JAR path into the launcher, which then only works from
+# the directory the installer was run in. Resolve it once, before anything is written.
+case "$PREFIX" in
+  /*) : ;;
+  *)
+    mkdir -p "$PREFIX" || die "cannot create --prefix $PREFIX"
+    PREFIX="$(cd "$PREFIX" && pwd)" || die "cannot resolve --prefix $PREFIX"
+    ;;
+esac
 
 fetch() {
   url="$1"

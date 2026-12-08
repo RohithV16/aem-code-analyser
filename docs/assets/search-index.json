@@ -184,7 +184,7 @@
  {
   "id": "/getting-started/",
   "kind": "guide",
-  "text": "Install AEM Code Analyser from Maven Central or as a CLI jar, run your first scan, read the dashboard, gate a pull request and tune the rules. On this page Before you start 1 · Run your first scan 2 · Read the results 3 · Add it to the build 4 · Gate a pull request 5 · Run it in CI 6 · Tune it Troubleshooting Elsewhere Issues and fixes CLI reference Release notes Getting started Ten minutes from download to a …",
+  "text": "Install AEM Code Analyser from Maven Central or as a CLI jar, run your first scan, read the dashboard, gate a pull request and tune the rules. On this page Before you start 1 · Run your first scan 2 · Read the results 3 · Add it to the build One verdict, three entry points 4 · Gate a pull request 5 · Run it in CI 6 · Tune it Troubleshooting Elsewhere Issues and fixes CLI reference Release notes Getting started Ten …",
   "title": "Getting started",
   "url": "/getting-started/"
  },
@@ -215,6 +215,13 @@
   "text": "4 · Gate a pull request 4 · Gate a pull request Switch the goal from report to check when the report should decide whether the build passes. pom.xml · fail on errors, not warnings verify check ERROR Exit codes Code Meaning 0 Analysis completed and nothing tripped the gate. --fail-on NONE disables the severity gate; the quality thresholds still apply. 1 The gate failed: at least one ERROR finding (the default) …",
   "title": "Getting started — 4 · Gate a pull request",
   "url": "/getting-started/#gate"
+ },
+ {
+  "id": "/getting-started/#one-verdict",
+  "kind": "section",
+  "text": "One verdict, three entry points One verdict, three entry points aem-analyser , mvn …:check and gradle aemAnalyserCheck are three ways to ask the same question. The contract is that they agree: same tree, same .aem-analyser.yml (rule enablement, severity overrides, allowlists and the gate: block), same .aem-analyser-baseline.json , same findings, same verdict. The entry points may differ only in how the gate is …",
+  "title": "Getting started — One verdict, three entry points",
+  "url": "/getting-started/#one-verdict"
  },
  {
   "id": "/getting-started/#read",
@@ -254,7 +261,7 @@
  {
   "id": "/issues/#family-cloud",
   "kind": "section",
-  "text": "AEM as a Cloud Service AEM as a Cloud Service 10 issues Patterns that break on AEM as a Cloud Service, including plaintext secrets. AEM-CLOUD-001 # HardcodedCloudSecret ERROR 15 min fix CWE-798 Vulnerability Plaintext secret or password found in OSGi configuration file. Why it matters A plaintext secret in a content package is readable by anyone with repository access, ends up in every environment's backup, and …",
+  "text": "AEM as a Cloud Service AEM as a Cloud Service 10 issues Patterns that break on AEM as a Cloud Service, including plaintext secrets. AEM-CLOUD-001 # HardcodedCloudSecret ERROR 15 min fix CWE-798 Vulnerability Plaintext secret or password found in OSGi configuration file. Published at ERROR; HARDCODED_CLOUD_SECRET_LOCAL_ONLY is WARNING. Why it matters A plaintext secret in a content package is readable by anyone with …",
   "title": "Issues and fixes — AEM as a Cloud Service",
   "url": "/issues/#family-cloud"
  },
@@ -324,7 +331,7 @@
  {
   "id": "/issues/aem-cloud-001/",
   "kind": "rule-page",
-  "text": "AEM-CLOUD-001 (ERROR): Plaintext secret or password found in OSGi configuration file. ← All 43 rules AEM-CLOUD-001 HardcodedCloudSecret Plaintext secret or password found in OSGi configuration file. ERROR · 15 min fix · Vulnerability · AEM as a Cloud Service Plaintext secret or password found in OSGi configuration file. Why it matters A plaintext secret in a content package is readable by anyone with repository …",
+  "text": "AEM-CLOUD-001 (ERROR): Plaintext secret or password found in OSGi configuration file. ← All 43 rules AEM-CLOUD-001 HardcodedCloudSecret Plaintext secret or password found in OSGi configuration file. ERROR · 15 min fix · Vulnerability · AEM as a Cloud Service Plaintext secret or password found in OSGi configuration file. Published at ERROR; HARDCODED_CLOUD_SECRET_LOCAL_ONLY is WARNING. Why it matters A plaintext …",
   "title": "AEM-CLOUD-001 HardcodedCloudSecret — Plaintext secret or password found in OSGi configuration file.",
   "url": "/issues/aem-cloud-001/"
  },
@@ -380,14 +387,14 @@
  {
   "id": "/issues/aem-cloud-009/",
   "kind": "rule-page",
-  "text": "AEM-CLOUD-009 (WARNING): A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. ← All 43 rules AEM-CLOUD-009 UnreachableDeployableModule A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. WARNING · 20 min fix · Bug · AEM as a Cloud Service A reactor module ships content or a bundle the …",
+  "text": "AEM-CLOUD-009 (ERROR): A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. ← All 43 rules AEM-CLOUD-009 UnreachableDeployableModule A reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. ERROR · 20 min fix · Bug · AEM as a Cloud Service A reactor module ships content or a bundle the all …",
   "title": "AEM-CLOUD-009 UnreachableDeployableModule — A reactor module ships content or a bundle the all container never …",
   "url": "/issues/aem-cloud-009/"
  },
  {
   "id": "/issues/aem-cloud-010/",
   "kind": "rule-page",
-  "text": "AEM-CLOUD-010 (WARNING): Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour. ← All 43 rules AEM-CLOUD-010 LegacyReplicationConfiguration Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour. WARNING · 15 min fix · Bug · AEM as a Cloud Service Replication agent …",
+  "text": "AEM-CLOUD-010 (ERROR): Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour. ← All 43 rules AEM-CLOUD-010 LegacyReplicationConfiguration Replication agent content, replication OSGi configuration or a custom transport handler that AEM as a Cloud Service cannot honour. ERROR · 15 min fix · Bug · AEM as a Cloud Service Replication agent …",
   "title": "AEM-CLOUD-010 LegacyReplicationConfiguration — Replication agent content, replication OSGi configuration or a custom …",
   "url": "/issues/aem-cloud-010/"
  },
@@ -464,7 +471,7 @@
  {
   "id": "/issues/aem-dead-006/",
   "kind": "rule-page",
-  "text": "AEM-DEAD-006 (WARNING): Translation key used by a template or model has no entry in the baseline (en) dictionary. ← All 43 rules AEM-DEAD-006 MissingTranslationKey Translation key used by a template or model has no entry in the baseline (en) dictionary. WARNING · 20 min fix · Bug · Dead code Translation key used by a template or model has no entry in the baseline (en) dictionary. Why it matters AEM prints the raw …",
+  "text": "AEM-DEAD-006 (WARNING): Translation key used by a template or model has no entry in the baseline (en) dictionary. ← All 43 rules AEM-DEAD-006 MissingTranslationKey Translation key used by a template or model has no entry in the baseline (en) dictionary. WARNING · 20 min fix · Bug · Dead code Translation key used by a template or model has no entry in the baseline (en) dictionary. Published at WARNING …",
   "title": "AEM-DEAD-006 MissingTranslationKey — Translation key used by a template or model has no entry in the baseline (en) …",
   "url": "/issues/aem-dead-006/"
  },
@@ -597,7 +604,7 @@
  {
   "id": "/issues/aem-sec-002/",
   "kind": "rule-page",
-  "text": "AEM-SEC-002 (WARNING): User-controlled input flows into a redirect or outbound HTTP request. ← All 43 rules AEM-SEC-002 OpenRedirectOrSsrf User-controlled input flows into a redirect or outbound HTTP request. WARNING · 25 min fix · Code smell · Security User-controlled input flows into a redirect or outbound HTTP request. Why it matters A request parameter that reaches sendRedirect or an outbound HTTP call lets an …",
+  "text": "AEM-SEC-002 (WARNING): User-controlled input flows into a redirect or outbound HTTP request. ← All 43 rules AEM-SEC-002 OpenRedirectOrSsrf User-controlled input flows into a redirect or outbound HTTP request. WARNING · 25 min fix · Vulnerability · Security User-controlled input flows into a redirect or outbound HTTP request. Why it matters A request parameter that reaches sendRedirect or an outbound HTTP call lets …",
   "title": "AEM-SEC-002 OpenRedirectOrSsrf — User-controlled input flows into a redirect or outbound HTTP request.",
   "url": "/issues/aem-sec-002/"
  },
@@ -681,7 +688,7 @@
  {
   "id": "/reference/#suppression",
   "kind": "section",
-  "text": "Inline suppression Inline suppression The next line is skipped for the named rule. Unknown rule ids are ignored, so a typo silences nothing. java // aem-analyser-disable-next-line AEM-DEAD-001 html · HTL and XML Two ids have no suppression hook because they are not produced by a rule evaluator: AEM-DUP-010 comes from the PMD CPD scan, and AEM-QUAL-006 is retired — AEM-QUAL-004 now owns that check.",
+  "text": "Inline suppression Inline suppression The next line is skipped for the named rule. Unknown rule ids are ignored, so a typo silences nothing. java // aem-analyser-disable-next-line AEM-DEAD-001 html · HTL and XML One id has no per-line hook because it is not produced by a rule evaluator: AEM-DUP-010 comes from the PMD CPD scan. A directive naming a retired id is not a no-op — the analyser resolves the alias, so // …",
   "title": "CLI reference — Inline suppression",
   "url": "/reference/#suppression"
  },
@@ -765,14 +772,14 @@
  {
   "id": "AEM-CLOUD-009",
   "kind": "rule",
-  "text": "aem-cloud-009 unreachabledeployablemodule a reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. aem-cloud content-package build warning embed the module in the all container (with an .../install target for bundles), or remove it from the reactor; keep the container free of its own jcr_root. aem as a cloud service deploys one package per application: the container module (usually all) embeds and installs every other package, and must carry no content of its own. a module added to the reactor but never to <embeddeds> still builds …",
+  "text": "aem-cloud-009 unreachabledeployablemodule a reactor module ships content or a bundle the all container never installs, or a bundle is embedded outside /install. aem-cloud content-package build error embed the module in the all container (with an .../install target for bundles), or remove it from the reactor; keep the container free of its own jcr_root. aem as a cloud service deploys one package per application: the container module (usually all) embeds and installs every other package, and must carry no content of its own. a module added to the reactor but never to <embeddeds> still builds …",
   "title": "AEM-CLOUD-009 UnreachableDeployableModule",
   "url": "/issues/#aem-cloud-009"
  },
  {
   "id": "AEM-CLOUD-010",
   "kind": "rule",
-  "text": "aem-cloud-010 legacyreplicationconfiguration replication agent content, replication osgi configuration or a custom transport handler that aem as a cloud service cannot honour. aem-cloud replication warning remove replication agent content and transport configuration from the package, and replace a custom transporthandler with the standard replication api or a workflow step. cloud publishing does not use replication agents. content is distributed through sling content distribution to an adobe-hosted pipeline service, so an agent shipped under /etc/replication, an osgi config for …",
+  "text": "aem-cloud-010 legacyreplicationconfiguration replication agent content, replication osgi configuration or a custom transport handler that aem as a cloud service cannot honour. aem-cloud replication error remove replication agent content and transport configuration from the package, and replace a custom transporthandler with the standard replication api or a workflow step. cloud publishing does not use replication agents. content is distributed through sling content distribution to an adobe-hosted pipeline service, so an agent shipped under /etc/replication, an osgi config for …",
   "title": "AEM-CLOUD-010 LegacyReplicationConfiguration",
   "url": "/issues/#aem-cloud-010"
  },

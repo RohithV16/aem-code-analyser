@@ -119,7 +119,9 @@ class RuleSeverityConsistencyTest {
         for (JsonNode result : results) {
             String fingerprint = result.path("partialFingerprints")
                     .path("aemAnalyserFingerprint/v1").asText();
-            Violation violation = byFingerprint.get(fingerprint);
+            // Export identities disambiguate repeats with a ":2", ":3" suffix (#116); the base
+            // fingerprint is what identifies the finding itself.
+            Violation violation = byFingerprint.get(fingerprint.replaceFirst(":\\d+$", ""));
             assertNotNull(violation, "no analysed finding for SARIF result " + fingerprint);
             assertEquals(sarifLevel(violation.severity()), result.path("level").asText(),
                     violation.ruleId() + " result level must be the severity it was emitted with");
