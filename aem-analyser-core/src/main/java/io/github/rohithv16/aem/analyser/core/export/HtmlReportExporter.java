@@ -1372,7 +1372,7 @@ public final class HtmlReportExporter implements ReportExporter {
                   found = found || selected;
                 });
                 if (!found) {
-                  if (!'tab-violations'.equals(id)) {
+                  if (id !== 'tab-violations') {
                     activateTab('tab-violations', focus);
                     return;
                   }

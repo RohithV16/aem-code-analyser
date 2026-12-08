@@ -24,6 +24,10 @@ import java.util.TreeMap;
  *                        instead of pretending the code is clean.
  * @param phaseMillis     wall-clock millis per phase, in run order (empty when unmeasured)
  * @param cacheSummary    parse-cache hit/miss line, or {@code null} when caching was off
+ * @param scopedOutViolations findings the {@code --changed-only} scope kept out of the report. The
+ *                        run still parsed the whole tree, so these are real findings in files
+ *                        outside the changed set; the count exists so a scoped run cannot look
+ *                        clean without saying how much it hid. {@code 0} for a full run.
  */
 public record AnalysisReport(Path projectRoot,
                              Map<String, Integer> scanStatistics,
@@ -35,7 +39,8 @@ public record AnalysisReport(Path projectRoot,
                              GateVerdict gateVerdict,
                              List<Violation> acceptedViolations,
                              Map<String, Long> phaseMillis,
-                             String cacheSummary) {
+                             String cacheSummary,
+                             int scopedOutViolations) {
 
     public AnalysisReport(Path projectRoot,
                           Map<String, Integer> scanStatistics,
@@ -62,7 +67,7 @@ public record AnalysisReport(Path projectRoot,
                           CodeMetrics codeMetrics,
                           List<AnalysisDiagnostic> diagnostics) {
         this(projectRoot, scanStatistics, violations, durationMillis, coverageReport, codeMetrics,
-                diagnostics, null);
+                diagnostics, null, List.of(), Map.of(), null, 0);
     }
 
     public AnalysisReport(Path projectRoot,
@@ -74,7 +79,7 @@ public record AnalysisReport(Path projectRoot,
                           List<AnalysisDiagnostic> diagnostics,
                           GateVerdict gateVerdict) {
         this(projectRoot, scanStatistics, violations, durationMillis, coverageReport, codeMetrics,
-                diagnostics, gateVerdict, List.of(), Map.of(), null);
+                diagnostics, gateVerdict, List.of(), Map.of(), null, 0);
     }
 
     public AnalysisReport {
@@ -113,40 +118,50 @@ public record AnalysisReport(Path projectRoot,
     public AnalysisReport withViolations(List<Violation> newViolations) {
         return new AnalysisReport(projectRoot, scanStatistics, newViolations, durationMillis,
                 coverageReport, codeMetrics, diagnostics, gateVerdict, acceptedViolations,
-                phaseMillis, cacheSummary);
+                phaseMillis, cacheSummary, scopedOutViolations);
     }
 
     /** Returns a copy carrying a different accepted-findings list; the gate-visible list is unchanged. */
     public AnalysisReport withAcceptedViolations(List<Violation> newAcceptedViolations) {
         return new AnalysisReport(projectRoot, scanStatistics, violations, durationMillis,
                 coverageReport, codeMetrics, diagnostics, gateVerdict, newAcceptedViolations,
-                phaseMillis, cacheSummary);
+                phaseMillis, cacheSummary, scopedOutViolations);
     }
 
     public AnalysisReport withDiagnostics(List<AnalysisDiagnostic> newDiagnostics) {
         return new AnalysisReport(projectRoot, scanStatistics, violations, durationMillis,
                 coverageReport, codeMetrics, newDiagnostics, gateVerdict, acceptedViolations,
-                phaseMillis, cacheSummary);
+                phaseMillis, cacheSummary, scopedOutViolations);
     }
 
     /** Returns a copy carrying the verdict of the effective gate for this run. */
     public AnalysisReport withGateVerdict(GateVerdict verdict) {
         return new AnalysisReport(projectRoot, scanStatistics, violations, durationMillis,
                 coverageReport, codeMetrics, diagnostics, verdict, acceptedViolations,
-                phaseMillis, cacheSummary);
+                phaseMillis, cacheSummary, scopedOutViolations);
     }
 
     /** Returns a copy carrying per-phase wall-clock millis, in run order. */
     public AnalysisReport withPhaseMillis(Map<String, Long> newPhaseMillis) {
         return new AnalysisReport(projectRoot, scanStatistics, violations, durationMillis,
                 coverageReport, codeMetrics, diagnostics, gateVerdict, acceptedViolations,
-                newPhaseMillis, cacheSummary);
+                newPhaseMillis, cacheSummary, scopedOutViolations);
     }
 
     /** Returns a copy carrying the parse-cache hit/miss line, or {@code null} when caching is off. */
     public AnalysisReport withCacheSummary(String newCacheSummary) {
         return new AnalysisReport(projectRoot, scanStatistics, violations, durationMillis,
                 coverageReport, codeMetrics, diagnostics, gateVerdict, acceptedViolations,
-                phaseMillis, newCacheSummary);
+                phaseMillis, newCacheSummary, scopedOutViolations);
+    }
+
+    /**
+     * Returns a copy carrying how many findings the {@code --changed-only} scope kept out of the
+     * report, so the run can say that it reported fewer findings than a full scan would.
+     */
+    public AnalysisReport withScopedOutViolations(int newScopedOutViolations) {
+        return new AnalysisReport(projectRoot, scanStatistics, violations, durationMillis,
+                coverageReport, codeMetrics, diagnostics, gateVerdict, acceptedViolations,
+                phaseMillis, cacheSummary, Math.max(0, newScopedOutViolations));
     }
 }

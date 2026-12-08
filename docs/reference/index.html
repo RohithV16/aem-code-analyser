@@ -68,7 +68,7 @@ description: Every flag, output format, exit code, configuration key and suppres
             <tr><td class="mono nowrap">--baseline &lt;file&gt;</td><td class="mono">.aem-analyser-baseline.json</td><td>Accepted findings to ignore.</td></tr>
             <tr><td class="mono nowrap">--update-baseline</td><td class="mono">off</td><td>Write current findings to the baseline.</td></tr>
             <tr><td class="mono nowrap">--baseline-report</td><td class="mono">off</td><td>Keep suppressed findings visible at <code>INFO</code>.</td></tr>
-            <tr><td class="mono nowrap">--changed-only</td><td class="mono">off</td><td>Only files and lines changed in Git.</td></tr>
+            <tr><td class="mono nowrap">--changed-only</td><td class="mono">off</td><td>Report only files and lines changed in Git. The whole tree is still parsed, so a changed file is judged on the full graph; findings in unchanged files are withheld and counted on stderr.</td></tr>
             <tr><td class="mono nowrap">--since &lt;ref&gt;</td><td class="mono">—</td><td>Git reference to compare against (<code>HEAD~1</code>, <code>origin/main</code>); implies <code>--changed-only</code>.</td></tr>
             <tr><td class="mono nowrap">--config &lt;file&gt;</td><td class="mono">.aem-analyser.yml</td><td>Project configuration file (rule enablement/severity, allowlists).</td></tr>
             <tr><td class="mono nowrap">--severity &lt;RULE=SEVERITY&gt;</td><td class="mono">—</td><td>Per-rule override for this run: <code>ERROR</code>, <code>WARNING</code>, <code>INFO</code> or <code>OFF</code>. Repeatable or comma-separated; wins over the config file and is rejected for unknown rule ids.</td></tr>

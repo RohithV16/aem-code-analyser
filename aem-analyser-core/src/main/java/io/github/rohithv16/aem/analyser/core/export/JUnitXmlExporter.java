@@ -46,8 +46,15 @@ public final class JUnitXmlExporter implements ReportExporter {
                 .append(" skipped=\"").append(skipped).append('"')
                 .append(" time=\"0\">\n");
 
+        // A test case's identity in every JUnit consumer is (testsuite, classname, name): GitLab
+        // stores cases in a hash keyed by "#{suite_name}_#{classname}_#{name}", and Jenkins groups
+        // by classname + name. Two findings of one rule on one line therefore need distinct names,
+        // or the second overwrites the first and the test tab reports fewer results than the
+        // suite declares.
+        java.util.Map<String, Integer> occurrences = new java.util.LinkedHashMap<>();
+
         for (Violation violation : report.violations()) {
-            testCase(xml, violation);
+            testCase(xml, violation, occurrences);
         }
 
         xml.append("</testsuite>\n");
@@ -59,10 +66,15 @@ public final class JUnitXmlExporter implements ReportExporter {
         }
     }
 
-    private void testCase(StringBuilder xml, Violation violation) {
+    private void testCase(StringBuilder xml, Violation violation, java.util.Map<String, Integer> occurrences) {
         int line = violation.region() == null ? 1 : violation.region().startLine();
+        // Same rule, same file, same line: suffix the second and later occurrence so the case keeps
+        // a unique identity without changing the documented "file:line" name for the common case.
+        String key = violation.ruleId() + '\u0000' + violation.filePath() + '\u0000' + line;
+        int occurrence = occurrences.merge(key, 1, Integer::sum);
+        String name = violation.filePath() + ":" + line + (occurrence == 1 ? "" : " #" + occurrence);
         xml.append("  <testcase classname=\"").append(attribute(violation.ruleId())).append('"')
-                .append(" name=\"").append(attribute(violation.filePath() + ":" + line)).append('"')
+                .append(" name=\"").append(attribute(name)).append('"')
                 .append(" time=\"0\">\n");
 
         if (violation.severity() == Severity.INFO) {

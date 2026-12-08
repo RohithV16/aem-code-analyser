@@ -1,0 +1,547 @@
+---
+layout: default
+nav: how
+title: "How it works — the pipeline behind a finding"
+description: "Discovery, pruned inventory, parsing, the reference graph, rule evaluation, suppression and the gate — the seven stages that turn an AEM reactor into a finding, each named by the class that does it, plus the limits it does not model."
+---
+
+<div class="shell docs">
+  <aside class="docs__aside">
+    <h2>On this page</h2>
+    <ul>
+      <li><a href="#pipeline">The seven stages</a></li>
+      <li><a href="#discovery">1 · Discovery</a></li>
+      <li><a href="#inventory">2 · Inventory</a></li>
+      <li><a href="#parse">3 · Parse</a></li>
+      <li><a href="#graph">4 · Graph</a></li>
+      <li><a href="#rules">5 · Rules</a></li>
+      <li><a href="#suppression">6 · Suppression</a></li>
+      <li><a href="#reports">7 · Reports and the gate</a></li>
+      <li><a href="#trace">Trace one finding</a></li>
+      <li><a href="#limits">What it does not model</a></li>
+    </ul>
+    <h2>Elsewhere</h2>
+    <ul>
+      <li><a href="{{ site.baseurl }}/issues/">Issues and fixes</a></li>
+      <li><a href="{{ site.baseurl }}/reference/">CLI reference</a></li>
+      <li><a href="{{ site.baseurl }}/verify/">Verify it yourself</a></li>
+    </ul>
+  </aside>
+
+  <div class="docs__main">
+    <p class="eyebrow">Internals</p>
+    <h1>How it works</h1>
+    <p class="lede">
+      A rule id and a line number are the visible part. This page is the rest: what the analyser
+      reads, what it builds from it, where a rule gets its evidence — and the places where it
+      genuinely cannot tell, so that “no finding” is not mistaken for “nothing there”.
+    </p>
+
+    <p class="muted">
+      Written for the person who owns an AEM project and has to explain, in review, why
+      <code>AEM-DEAD-001</code> fired on a file that looks fine. Every stage names the class that
+      implements it; the class name is the citation. Nothing here is a guess about intended
+      behaviour — where the tool is silent by design, the code that decides to stay silent is named
+      too.
+    </p>
+
+    <section id="pipeline">
+      <h2>The seven stages</h2>
+      <p>
+        One run is a straight line. Each stage hands the next a finished artefact, and a rule never
+        builds one again: no rule re-walks the tree, re-parses a file or re-reads a POM.
+      </p>
+      <div class="table-wrap">
+        <table class="table--compact">
+          <thead>
+            <tr><th scope="col">Stage</th><th scope="col">Produces</th><th scope="col">Implemented by</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1 · Discovery</strong></td>
+              <td>The reactor: one descriptor per module, with its packaging and config paths.</td>
+              <td><code>ProjectDiscoveryEngine</code></td>
+            </tr>
+            <tr>
+              <td><strong>2 · Inventory</strong></td>
+              <td>One pruned, typed list of every file in the tree.</td>
+              <td><code>FileInventory</code></td>
+            </tr>
+            <tr>
+              <td><strong>3 · Parse</strong></td>
+              <td>Java types, HTL references, OSGi configurations, <code>cq:Component</code> definitions.</td>
+              <td><code>JavaSourceParser</code>, <code>HtlScanner</code>, <code>OsgiConfigParser</code>, <code>JcrComponentScanner</code></td>
+            </tr>
+            <tr>
+              <td><strong>4 · Graph</strong></td>
+              <td>A sealed reference graph: nodes and the edges between them.</td>
+              <td><code>ReferenceGraphBuilder</code></td>
+            </tr>
+            <tr>
+              <td><strong>5 · Rules</strong></td>
+              <td>Findings, each with a rule id, a severity and a source region.</td>
+              <td><code>RuleCatalog</code> + one <code>RuleEvaluator</code> per rule</td>
+            </tr>
+            <tr>
+              <td><strong>6 · Suppression</strong></td>
+              <td>Accepted findings split from actionable ones.</td>
+              <td><code>InlineSuppressions</code>, <code>BaselineFilter</code></td>
+            </tr>
+            <tr>
+              <td><strong>7 · Reports</strong></td>
+              <td>Console, dashboard, SARIF and the other formats, plus one verdict and one exit code.</td>
+              <td><code>ReportFormat</code> exporters, <code>GateVerdict</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">
+        The orchestrator is <code>DefaultAemCodeAnalyser.analyze()</code>: it owns the order above,
+        the shared <code>--timeout</code> budget, and the per-phase timings the console prints under
+        <em>Phases</em>.
+      </p>
+    </section>
+
+    <section id="discovery">
+      <h2>1 · Discovery: what counts as a project</h2>
+      <p>
+        Discovery starts at the path you pass and looks for a <code>pom.xml</code>. If there is one,
+        the engine walks the reactor breadth-first over <code>&lt;modules&gt;</code>, reading each
+        POM with Maven's own model reader — the POM is parsed, Maven is never invoked. Parent
+        inheritance and default-active profiles are resolved as part of that read, so a module whose
+        packaging comes from a parent POM is classified correctly without you declaring anything.
+      </p>
+      <p>
+        Each module is then classified from evidence rather than from its directory name: the
+        declared packaging, whether a FileVault plugin block describes embedded packages, whether
+        bnd or the AEM SDK API is present, whether it ships a vault filter, and whether it declares
+        modules of its own. The classification decides which content stages a module takes part in —
+        HTL and <code>cq:Component</code> scanning run for the modules that can carry content (apps,
+        content, container, structure, ACL, and anything left unclassified) and are skipped for
+        bundles, frontends, dispatchers and test modules. OSGi configuration is found independently
+        of that: every module's <code>src/main/content/jcr_root/apps</code> tree is scanned for the
+        anchored <code>osgiconfig/</code> directory (or the legacy <code>config.&lt;runmode&gt;/</code>
+        form), so a module does not have to be classified as a config module to contribute
+        configurations.
+      </p>
+      <p>
+        <strong>No root POM?</strong> The engine reads the Gradle project graph instead:
+        <code>settings.gradle(.kts)</code> supplies <code>rootProject.name</code> and the
+        <code>include(...)</code> list, and a <code>project(...).projectDir = ...</code> override is
+        honoured. A Gradle module has no POM, so its packaging is inferred from the tree — a
+        <code>jcr_root</code> makes it a content package, an aggregator's own <code>include</code>
+        list makes it a parent. Anything that only exists in build-descriptor metadata (embed
+        declarations, import ranges) stays <em>unknown</em> rather than guessed, which is why
+        dependency-scope findings are quieter on Gradle builds.
+      </p>
+      <p class="muted">
+        Source: <code>ProjectDiscoveryEngine.discover()</code> and
+        <code>discoverGradleProject()</code>, <code>ModuleClassifier</code>,
+        <code>OsgiConfigScanner.resolveRunmodes()</code> for the <code>config.author.dev</code>-style
+        folder tiers.
+      </p>
+    </section>
+
+    <section id="inventory">
+      <h2>2 · Inventory: one walk, pruned once</h2>
+      <p>
+        Before anything is parsed, the tree is walked exactly once. The walk does not descend into
+        <code>node_modules</code>, <code>.git</code>, <code>target</code>, <code>.idea</code>,
+        <code>.vscode</code> or <code>vault-work</code> — it skips the subtree at the directory, so
+        the cost of a heavy frontend build is never paid. The result is a typed view of the project:
+        Java sources, HTL templates, <code>.content.xml</code> files, OSGi config files, clientlib
+        definitions.
+      </p>
+      <p>
+        This exists for two reasons that matter when you read a finding. First, a rule cannot
+        accidentally see build output or a checked-in <code>node_modules</code>, so a “duplicate”
+        that is really a vendored copy is not a finding. Second, every scanner consumes the same
+        list, so two stages cannot disagree about which files exist — the counts in the console
+        and the findings in the report come from one walk.
+      </p>
+      <p class="muted">
+        Source: <code>FileInventory.scan()</code> and <code>FileInventory.PRUNED_DIRECTORIES</code>.
+        A file the walk could not read is recorded as a diagnostic on the report, not silently
+        dropped.
+      </p>
+    </section>
+
+    <section id="parse">
+      <h2>3 · Parse: four languages, one cache</h2>
+      <p>
+        Parsing is where the AEM semantics enter. Four parsers run, each producing a plain data
+        object rather than a live compiler tree, which is what lets the graph be built after all of
+        them finish:
+      </p>
+      <ul>
+        <li>
+          <strong>Java</strong> — sources come from <code>src/main/java</code> <em>and</em>
+          <code>src/main/content/jcr_root</code>, because AEM archetypes point
+          <code>sourceDirectory</code> at <code>jcr_root</code> for things like servlet error
+          handlers. Each type is classified as an OSGi component, an OCD, a Sling Model or a plain
+          class, and the visitor that matches it extracts what its annotations declare:
+          <code>@Component</code> services and properties, <code>@Reference</code>/<code>@Inject</code>
+          targets, <code>@Model</code> adaptables, <code>@Designate</code> OCDs, Metatype attributes.
+        </li>
+        <li>
+          <strong>Project-wide constants</strong> — every <code>static final String</code> in the
+          tree is collected first and folded into annotation values, so a PID or service declared
+          through a constants class still resolves. A Java parse is therefore not a function of its
+          own bytes, which is why the constants digest is part of the cache key below.
+        </li>
+        <li>
+          <strong>HTL</strong> — one pass per template reads <code>data-sly-use</code> (feeds
+          <code>AEM-DEAD-004</code>), <code>data-sly-include</code> (<code>AEM-DEAD-007</code>), the
+          <code>resourceType</code> option of <code>data-sly-resource</code> (<code>AEM-COMP-002</code>)
+          and the contexts that feed the security rules.
+        </li>
+        <li>
+          <strong>OSGi configuration</strong> — <code>.cfg.json</code>, <code>.config</code>
+          (Felix), <code>.cfg</code> (properties) and <code>.content.xml</code> are dispatched to
+          separate parsers. The runmode tier is taken from the folder
+          (<code>config.author</code> → <code>{author}</code>) and the PID from the file name with
+          its extension stripped; factory configs keep their sub-name. Effective properties across
+          tiers follow runmode specificity: <code>config</code> &lt; <code>config.author</code> &lt;
+          <code>config.author.dev</code>.
+        </li>
+        <li>
+          <strong>Components</strong> — every <code>.content.xml</code> carrying a
+          <code>cq:Component</code> becomes a component definition with its
+          <code>resourceType</code>, <code>sling:resourceSuperType</code>, title, group and whether
+          it still ships a Classic UI dialog.
+        </li>
+      </ul>
+      <p>
+        Java parsing is parallel across <code>--threads</code> workers; the AST is dropped as soon
+        as the data object exists. Results go into a content-hash cache at
+        <code>target/aem-analyser/cache/parse-v1/&lt;sha256&gt;.json</code>, keyed by the SHA-256 of
+        the file's bytes <em>and</em> its normalized path (two identical files in two modules must
+        not evict each other), validated against the analyser version, the cache schema, the
+        constants digest and <code>--max-file-size</code>.
+      </p>
+      <p>
+        A cache hit returns exactly what the parser would have produced, so the graph is still
+        complete: unlike <code>--changed-only</code>, a hit cannot drop a finding. An unreadable or
+        malformed entry is a miss, never a failure — the cache is an optimisation and the result
+        must not depend on its health. <code>--no-cache</code> disables reads and writes.
+      </p>
+      <p class="muted">
+        Source: <code>JavaSourceParser</code> (and its <code>visitor/</code> package),
+        <code>HtlScanner</code>, <code>OsgiConfigParser</code> with <code>ConfigFilePidResolver</code>
+        and <code>RunmodeResolver</code>, <code>JcrComponentScanner</code>, <code>ParseCache</code>.
+      </p>
+    </section>
+
+    <section id="graph">
+      <h2>4 · Graph: the join that per-module tools cannot do</h2>
+      <p>
+        The graph is where a module stops being a module. Every parsed artefact that something else
+        can point at becomes a node, and every declaration that names another thing becomes an edge
+        resolved against the whole reactor:
+      </p>
+      <div class="table-wrap">
+        <table class="table--compact">
+          <thead>
+            <tr><th scope="col">Node</th><th scope="col">From</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>OSGiComponentNode</code></td><td><code>@Component</code> types: services, properties, references, activation</td></tr>
+            <tr><td><code>OSGiConfigNode</code></td><td>One configuration file, after runmode resolution</td></tr>
+            <tr><td><code>OSGiOcdNode</code></td><td><code>@ObjectClassDefinition</code> types and their attribute methods</td></tr>
+            <tr><td><code>SlingModelNode</code></td><td><code>@Model</code> types: adaptables, resource type, injected services</td></tr>
+            <tr><td><code>JavaClassNode</code></td><td>Everything else that is compiled: superclass, interfaces, call sites</td></tr>
+            <tr><td><code>ConfigPropertyNode</code></td><td>One key in one configuration file</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        The edges are the interesting part: <code>CONFIGURES</code> (a config file bound to a
+        component PID), <code>DESIGNATES_OCD</code>, <code>DEFINES_PROPERTY</code>,
+        <code>BINDS_PROPERTY</code>, <code>CONSUMES_PROPERTY</code>, <code>INJECTS_SERVICE</code>
+        (<code>@Reference</code>/<code>@Inject</code> resolved to the component that publishes the
+        interface), <code>ADAPTS_TO</code> and <code>REFERENCES_CLASS</code>. Resolution happens in
+        index lookups while the graph is built, and the graph is sealed before the first rule runs:
+        a rule reads, it never mutates.
+      </p>
+      <p>
+        One deliberate omission: <strong>resource types and supertypes are not graph nodes.</strong>
+        They live in the component definitions from the JCR scan, and a rule that needs the
+        supertype chain walks it there. That is why “why is there no edge for my
+        <code>sling:resourceSuperType</code>?” has a boring answer — there is no such edge by
+        design, and the limit section below says what that costs you.
+      </p>
+      <p class="muted">
+        Source: <code>ReferenceGraphBuilder.build()</code> (phases A–D),
+        <code>ReferenceGraph</code>, <code>EdgeType</code>, <code>NodeType</code>.
+      </p>
+    </section>
+
+    <section id="rules">
+      <h2>5 · Rules: a predicate over the graph</h2>
+      <p>
+        Every rule implements one method, <code>evaluate(RuleContext)</code>, and returns findings.
+        <code>RuleContext</code> is the whole run in one object: the sealed graph, the parsed
+        artefacts, the module descriptors, the exported packages, the dependency index, the HTL and
+        component scans, and the pruned inventory. A rule is a predicate over that, which is why
+        rules can be added without touching parsing — and why a rule cannot see anything the stages
+        above did not put in the context.
+      </p>
+      <p>
+        <code>RuleCatalog</code> is the single source of truth for which rules are active, and it
+        validates itself against <code>RuleId</code> at start-up: an evaluator reporting an unknown
+        id, two evaluators claiming one id, or an id with no producer fails immediately rather than
+        silently changing what a report contains. Findings are sorted by file, then line, then rule
+        id before anything else happens, so two runs over the same tree produce the same order.
+      </p>
+      <p>
+        Two producers sit outside the catalog and run right after the rules:
+        <code>PmdCpdDuplicationEngine</code> (PMD's copy-paste detector) contributes
+        <code>AEM-DUP-010</code> and the duplication metric, and — when Sonar is enabled — the
+        embedded <code>SonarJavaScanner</code> analyses main sources with the same
+        <code>--changed-only</code> and <code>--max-file-size</code> filters as everything else.
+        Findings that are identical — same rule, file, line, column and subtype — are then collapsed
+        to one, so a rule that reaches the same occurrence by two paths reports it once.
+      </p>
+      <p class="muted">
+        Source: <code>RuleEvaluator</code>, <code>RuleContext</code>, <code>RuleCatalog</code>,
+        <code>DefaultAemCodeAnalyser.analyze()</code> for the ordering and the two extra producers.
+      </p>
+    </section>
+
+    <section id="suppression">
+      <h2>6 · Suppression: annotated, not deleted</h2>
+      <p>
+        Two mechanisms can accept a finding, and neither one hides it. Inline directives are read
+        from Java, HTL and XML comments:
+      </p>
+      <div class="code">
+        <div class="code__bar"><span class="code__label">suppression directives</span></div>
+<pre><code>// aem-analyser-disable-next-line AEM-DEAD-001
+&lt;!-- aem-analyser-disable-next-line AEM-DEAD-002A --&gt;
+# aem-analyser-disable-file AEM-DUP-010</code></pre>
+      </div>
+      <p>
+        A directive without rule ids suppresses every rule at that position; with ids, matching is
+        per id, so a suppression never hides a different rule by accident. A baseline
+        (<code>--update-baseline</code>, <code>--baseline</code>) stores one entry per accepted
+        occurrence — fingerprints are a multiset, so N accepted copies suppress N occurrences and
+        never an unlimited number. A renamed rule id keeps matching through an alias fallback on
+        location and subtype.
+      </p>
+      <p>
+        Accepted findings leave the actionable list — so the gate, the console counts and the exit
+        code see only what is left — and move to the report's accepted list. SARIF then exports them
+        as suppressed results at their real severity, which is what makes an uploaded report read
+        “36 exist, 36 accepted” instead of “0 problems”.
+      </p>
+      <p class="muted">
+        Source: <code>InlineSuppressions</code>, <code>BaselineFilter</code>,
+        <code>Baseline</code>/<code>Fingerprint</code>, <code>AcceptanceOrigin</code>.
+      </p>
+    </section>
+
+    <section id="reports">
+      <h2>7 · Reports and the gate</h2>
+      <p>
+        One report object feeds every renderer: the console block, the standalone dashboard, SARIF
+        for code scanning, SonarQube external issues, GitLab Code Quality, GitHub and Azure
+        annotations, JUnit XML, a neutral JSON document and a compiler-style text file. The format
+        decides the file name, which is how an explicit <code>-o report.json</code> still knows
+        which of the three JSON formats you meant.
+      </p>
+      <p>
+        The verdict is computed once, from the <em>effective</em> gate, before anything renders —
+        so the console headline, the dashboard and the process exit code cannot disagree. The
+        default gate fails on any ERROR; <code>--fail-on</code>, <code>--fail-on-warning</code>,
+        <code>--max-warnings</code>, <code>--max-duplication</code> and <code>--min-coverage</code>
+        move it. A threshold still gates under <code>--fail-on NONE</code>, which is why
+        “report-only” is a verdict of its own rather than a pass.
+      </p>
+      <div class="table-wrap">
+        <table class="table--compact">
+          <thead><tr><th scope="col">Exit</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">0</td><td>The scan completed and the gate passed (with or without warnings, or not enforced).</td></tr>
+            <tr><td class="mono">1</td><td>The scan completed and the gate failed.</td></tr>
+            <tr><td class="mono">2</td><td>Usage error or unreadable input — including a <code>--timeout</code> that expired, which is an incomplete scan and never a verdict.</td></tr>
+            <tr><td class="mono">3</td><td>Internal error. A defect in the analyser must not look like a failing project.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">
+        Source: <code>ReportFormat</code> and the <code>export/</code> exporters,
+        <code>GateVerdict</code>, and <code>AnalyserCli.evaluateGate()</code> for the threshold
+        rules.
+      </p>
+    </section>
+
+    <section id="trace">
+      <h2>Trace one finding</h2>
+      <p>
+        The fixture is useful here because the whole path is visible. <code>AEM-DEAD-001</code> on
+        <code>com.acme.config.Ghost</code> — an error in the published fixture report — is produced
+        like this:
+      </p>
+      <ol class="steps">
+        <li>
+          <h3>Discovery gives <code>ui.config</code> its configuration files</h3>
+          <p>
+            The reactor POM lists four modules. <code>ui.config</code> is a plain jar — nothing
+            content-package about it — but discovery scans every module's
+            <code>src/main/content/jcr_root/apps</code> tree and finds the anchored
+            <code>apps/acme/osgiconfig/config.author/</code> directory, so this file becomes one of
+            that module's configuration paths.
+          </p>
+        </li>
+        <li>
+          <h3>The inventory lists <code>config.author/…Ghost.cfg.json</code></h3>
+          <p>
+            One walk, pruned. The file is typed as an OSGi configuration, which is what makes the
+            next stage look at it at all.
+          </p>
+        </li>
+        <li>
+          <h3>The parser resolves a runmode and a PID</h3>
+          <p>
+            The folder <code>config.author</code> yields the runmode set <code>{author}</code>; the
+            file name has <code>.cfg.json</code> stripped, leaving the PID
+            <code>com.acme.config.Ghost</code>; <code>CfgJsonConfigParser</code> returns its keys as
+            typed properties.
+          </p>
+        </li>
+        <li>
+          <h3>The graph has nothing to bind it to</h3>
+          <p>
+            An <code>OSGiConfigNode</code> is registered and the builder tries to resolve
+            <code>CONFIGURES</code> against component PIDs. No component declares that PID, so the
+            node has in-degree zero on that edge type.
+          </p>
+        </li>
+        <li>
+          <h3>The rule applies its predicate</h3>
+          <p>
+            <code>AemDead001Rule</code> flags a PID when it is not in the active component set, not
+            in the platform PID catalog and not in an indexed dependency jar. All three are false, so
+            the finding is <code>ORPHANED_CONFIGURATION</code> at the file's first line.
+          </p>
+        </li>
+        <li>
+          <h3>The gate counts it and the run exits 1</h3>
+          <p>
+            Four errors in the fixture, one of them this one: the verdict is
+            <code>GATE FAILED</code> and the exit code is 1.
+          </p>
+        </li>
+      </ol>
+      <p class="muted">
+        That is the shape of every “why did this fire”: find the stage that produced the input, then
+        the edge the rule reads, then the predicate. <code>--explain AEM-DEAD-001</code> prints the
+        rule's effective metadata — severity, effort, description and remediation — from the
+        registry, and <code>--diagnose AEM-DEAD-001:path/File.java:42</code> writes a redacted repro
+        bundle for one occurrence. Neither runs a scan.</p>
+    </section>
+
+    <section id="limits">
+      <h2>What it does not model</h2>
+      <p>
+        Static analysis that claims everything is lying. These are the limits that change how you
+        should read a clean report, with the code that draws each line.
+      </p>
+      <div class="table-wrap">
+        <table class="table--compact">
+          <thead>
+            <tr><th scope="col">Limit</th><th scope="col">What you may see</th><th scope="col">Escape hatch</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">No inter-procedural analysis</th>
+              <td>
+                A value that becomes a redirect target three method calls away is a constant to the
+                analyser. Flow is not followed across methods or classes, so a taint that is passed
+                around is invisible.
+              </td>
+              <td>
+                Read <code>AEM-SEC-002</code> as “this argument is not a literal”, not as “this is
+                exploitable”. Deeper taint is the job of SonarJava, which this tool can run
+                alongside rather than replace.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Supertype chains that leave the tree are undetermined</th>
+              <td>
+                A page component extending <code>core/wcm/components/page/v3/page</code> has a
+                supertype the project does not ship. The chain cannot be walked, so the reference is
+                <em>unknown</em>, not missing — nothing is reported.
+              </td>
+              <td>
+                Nothing to do: silence is the correct answer here. A broken include inside a
+                component the project owns is still reported.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Session-based services are not inferred</th>
+              <td>
+                Consumption is counted from <code>INJECTS_SERVICE</code> edges, i.e. declared
+                <code>@Reference</code>/<code>@Inject</code> points. A service obtained through a
+                <code>BundleContext</code>/<code>ServiceTracker</code> lookup, or reached per request
+                through a session-scoped resolver, leaves no edge — an unused-service finding can be
+                wrong.
+              </td>
+              <td>
+                <code>--ignored-services</code> whitelists the service component by its implementation
+                class name, or export the interface's package (an exported service interface is
+                exempt).
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">A narrowed run is a narrowed report</th>
+              <td>
+                With <code>--changed-only</code> or <code>--since</code>, files outside the change
+                set are not parsed, so their findings are absent. This is why the parse cache is not
+                a substitute for it: a cache hit keeps the whole graph, a change filter does not.
+              </td>
+              <td>
+                Run the full tree for the gate; use <code>--changed-only</code> for a fast inner
+                loop.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">It never analyses your build output</th>
+              <td>
+                Your own classes are read as source, never as bytecode, and the analysis executes
+                nothing — no rendered HTL, no runtime behaviour, no measured performance.
+                Dependency jars are indexed for component PIDs and service interfaces only. The one
+                opt-in exception is <code>--collect-coverage</code>, which runs your unit tests to
+                produce fresh JaCoCo data; coverage itself is otherwise only ingested.
+              </td>
+              <td>
+                Coverage needs a real test run first (<code>--collect-coverage</code> or your own
+                JaCoCo output); performance comes from a profile, not from here.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">
+        Sources: <code>ReferenceGraphBuilder.resolveInjection()</code> (annotation-declared
+        consumption only), <code>AemDead003ARule</code> (the three exemptions),
+        <code>AemDead007Rule.resolveThroughSuperType()</code> (the
+        <code>found</code>/<code>notFound</code>/<code>unknown</code> outcome),
+        <code>CoverageDiscoveryEngine</code> (coverage is ingested, never measured).
+      </p>
+      <p>
+        The honest summary: this tool is precise about <em>declarations</em> — what a PID, a
+        resource type, a service interface and a reference say about each other — and blunt about
+        <em>behaviour</em>. Where a declaration is missing, it says so. Where the declaration is
+        there but the answer depends on code it did not follow, it stays quiet rather than inventing
+        a finding.
+      </p>
+    </section>
+
+    <p class="mt-3">
+      <a class="btn btn--primary" href="{{ site.baseurl }}/issues/">Browse the rules</a>
+      <a class="btn" href="{{ site.baseurl }}/reference/">CLI reference</a>
+      <a class="btn btn--ghost" href="{{ site.baseurl }}/verify/">Verify it yourself →</a>
+    </p>
+  </div>
+</div>

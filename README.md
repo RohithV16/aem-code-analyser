@@ -68,8 +68,14 @@ everything by itself. Every run prints a console report and writes an HTML dashb
 ### 4 · Or run the container
 
 ```bash
-docker run --rm -v "$PWD:/src" ghcr.io/rohithv16/aem-code-analyser:1.0.10
+# login first: the package is private (token with read:packages)
+docker login ghcr.io
+docker run --rm -v "$PWD:/src" ghcr.io/rohithv16/aem-code-analyser:<version>
 ```
+
+Replace `<version>` with the release you are on. The image is produced by the release job, so a
+version released before the image existed has no tag — that is why this says `<version>` and not a
+literal number.
 
 No JDK on the agent — only a container runtime. The image is a bare JRE plus the same shaded jar, so
 the findings are identical to the jar route; the dashboard is written to `target/aem-analyser/` in the
@@ -146,7 +152,7 @@ and offers a persistent dark mode, print stylesheet and keyboard-accessible tabs
 | `--dependency-jars <paths>` | — | JARs/directories for external PID suppression. |
 | `--config <file>` | `.aem-analyser.yml` | Project configuration YAML. |
 | `--severity <RULE=SEVERITY>` | — | Per-rule override for one run (`ERROR`, `WARNING`, `INFO`, `OFF`); repeatable, wins over the config file, unknown ids rejected. |
-| `--changed-only` | off | Analyse only files changed in Git. |
+| `--changed-only` | off | Report only files and lines changed in Git. The whole tree is still parsed, so a changed file is judged on the full graph; findings in unchanged files are withheld and counted. |
 | `--since <ref>` | — | Git ref/commit to compare against (implies changed-only). |
 | `--fix` | off | Apply safe automated fixes, then re-analyse. |
 | `--fix-dry-run` | off | Preview fixes without writing. |

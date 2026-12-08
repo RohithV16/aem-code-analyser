@@ -18,7 +18,9 @@ import java.util.Set;
  * @param maxFileSizeBytes       maximum bytes per source/config/template file (default: 10 MiB)
  * @param timeoutMillis          wall-clock budget for the whole analysis in milliseconds, checked
  *                               between phases and rule evaluators (0 = no timeout)
- * @param changedFiles           when non-empty, only these reactor-relative files are parsed
+ * @param changedFiles           when non-empty, only findings in these reactor-relative files are
+ *                               reported (the whole tree is still parsed, so cross-file evidence is
+ *                               complete); findings kept out are counted on the report
  * @param enableCache            reuse the content-hash parse cache under
  *                               {@code target/aem-analyser/cache} (default: true)
  */

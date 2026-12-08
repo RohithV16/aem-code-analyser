@@ -14,6 +14,16 @@ public record TextRegion(int startLine, int startColumn, int endLine, int endCol
         return new TextRegion(1, 1, 1, 2);
     }
 
+    /**
+     * True when the region is the whole-file sentinel: a file-level finding that carries no line of
+     * its own. A line-scoped filter (e.g. {@code --changed-only}) must treat it as "the file changed",
+     * not as "line 1 changed", or every file-level finding disappears whenever the edit is below
+     * line 1.
+     */
+    public boolean isWholeFileSpan() {
+        return startLine == 1 && endLine == 1 && startColumn == 1 && endColumn == 2;
+    }
+
     public static TextRegion forLine(int line) {
         int l = Math.max(1, line);
         return new TextRegion(l, 1, l, 2);

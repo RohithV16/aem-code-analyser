@@ -121,12 +121,16 @@ aem-analyser --version</code></pre>
             </p>
             <div class="code code--shell">
               <div class="code__bar"><span class="code__label">bash</span></div>
-<pre><code>docker run --rm -v "$PWD:/src" ghcr.io/rohithv16/aem-code-analyser:1.0.10</code></pre>
+<pre><code>docker run --rm -v "$PWD:/src" ghcr.io/rohithv16/aem-code-analyser:&lt;version&gt;</code></pre>
             </div>
             <p class="muted">
-              The project is mounted at <code>/src</code> and the dashboard is written back under
-              <code>target/aem-analyser/</code>. Add <code>--user "$(id -u):$(id -g)"</code> when the
-              host user is not 1000, so the reports are not root-owned.
+              The image is built and pushed by the release job, so the tag is the release you are
+              on — there is no image for a version released before the image existed. The package is
+              private: run <code>docker login ghcr.io</code> with a token carrying
+              <code>read:packages</code> first. The project is mounted at <code>/src</code> and the
+              dashboard is written back under <code>target/aem-analyser/</code>. Add
+              <code>--user "$(id -u):$(id -g)"</code> when the host user is not 1000, so the reports
+              are not root-owned.
             </p>
           </div>
         </li>
