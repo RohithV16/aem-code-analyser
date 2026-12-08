@@ -342,6 +342,37 @@ class McpServerTest {
     }
 
     @Test
+    void anInvalidRequestIdTypeIsRejectedInsteadOfEchoed() throws IOException {
+        String stdout = serve(String.join("\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":{\"nested\":1},\"method\":\"ping\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":[1,2],\"method\":\"ping\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}"));
+
+        List<JsonNode> frames = frames(stdout);
+        assertEquals(3, frames.size(), stdout);
+        for (int i = 0; i < 2; i++) {
+            assertEquals(McpServer.INVALID_REQUEST, frames.get(i).path("error").path("code").asInt());
+            assertTrue(frames.get(i).path("id").isNull(),
+                    "a response id must be a string, a number or null, never an object or array");
+        }
+        assertEquals(7, frames.get(2).path("id").asInt(), "the session still answers afterwards");
+    }
+
+    @Test
+    void initializeRejectsNonObjectParamsAndANonStringVersion() throws IOException {
+        List<JsonNode> frames = frames(serve(String.join("\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":[1]}",
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":\"2025-06-18\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"initialize\","
+                        + "\"params\":{\"protocolVersion\":123}}")));
+
+        assertEquals(3, frames.size(), frames.toString());
+        for (JsonNode frame : frames) {
+            assertEquals(McpServer.INVALID_PARAMS, frame.path("error").path("code").asInt(), frame.toString());
+        }
+    }
+
+    @Test
     void aUtf8BomOnTheFirstLineDoesNotBreakTheHandshake() throws IOException {
         // Windows/editor hosts may start the stream with a BOM; stripping it must not turn the
         // first request into a parse error, which would lose initialize and every later frame.
