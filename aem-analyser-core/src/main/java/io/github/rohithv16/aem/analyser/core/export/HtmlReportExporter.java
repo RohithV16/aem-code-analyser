@@ -346,7 +346,7 @@ public final class HtmlReportExporter implements ReportExporter {
 
     private void tab(StringBuilder sb, String id, String label, boolean active) {
         sb.append("  <button class=\"tab").append(active ? " is-active" : "")
-                .append("\" id=\"tabbtn-").append(id.substring(4)).append("\" role=\"tab\" data-tab=\"")
+                .append("\" type=\"button\" id=\"tabbtn-").append(id.substring(4)).append("\" role=\"tab\" data-tab=\"")
                 .append(id).append("\" aria-controls=\"").append(id).append("\" aria-selected=\"")
                 .append(active).append("\" tabindex=\"").append(active ? "0" : "-1").append("\">")
                 .append(escape(label)).append("</button>\n");

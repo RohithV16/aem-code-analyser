@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.analyser.core.baseline.Baseline;
 import io.github.rohithv16.aem.analyser.core.baseline.BaselineEntry;
 import io.github.rohithv16.aem.analyser.core.baseline.BaselineFilter;
 import io.github.rohithv16.aem.analyser.core.baseline.Fingerprint;
+import io.github.rohithv16.aem.analyser.core.history.RunSummary;
 import io.github.rohithv16.aem.analyser.core.model.graph.TextRegion;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisDiagnostic;
 import io.github.rohithv16.aem.analyser.core.model.report.AnalysisReport;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -469,5 +471,92 @@ class HtmlReportExporterTest {
         }
         assertTrue(script.toString().contains("if (id !== 'tab-violations')"),
                 "an unknown #tab= value must fall back to the violations tab");
+    }
+
+    // ------------------------------------------------------- accessibility
+
+    /**
+     * The tab strip is the primary navigation. A {@code <button>} without {@code type} defaults to
+     * {@code submit} the moment the dashboard is embedded in a form, and an unlabelled or
+     * uncontrolled tab tells assistive technology nothing about what it switches.
+     */
+    @Test
+    void tabButtonsAreExplicitTypeButtonAndControlTheirPanel() {
+        String html = reportWithOneFinding();
+
+        java.util.regex.Matcher tabs = java.util.regex.Pattern
+                .compile("<button class=\"tab[^\"]*\"[^>]*>").matcher(html);
+        int count = 0;
+        int selected = 0;
+        while (tabs.find()) {
+            count++;
+            String tag = tabs.group();
+            assertTrue(tag.contains("type=\"button\""), "tab must not default to submit: " + tag);
+            assertTrue(tag.contains("role=\"tab\""), "tab must carry role=tab: " + tag);
+            assertTrue(tag.contains("aria-controls=\"tab-"), "tab must name its panel: " + tag);
+            assertTrue(tag.contains("aria-selected="), "tab must publish its selected state: " + tag);
+            if (tag.contains("aria-selected=\"true\"")) {
+                selected++;
+                assertTrue(tag.contains("tabindex=\"0\""), "the selected tab must be in the tab order");
+            } else {
+                assertTrue(tag.contains("tabindex=\"-1\""),
+                        "unselected tabs must use a roving tabindex, not six Tab stops");
+            }
+        }
+        assertEquals(6, count, "every section renders a tab");
+        assertEquals(1, selected, "exactly one tab is selected");
+    }
+
+    // ------------------------------------------------------------- helpers
+
+    private String reportWithOneFinding() {
+        AnalysisReport report = new AnalysisReport(Path.of("/workspace/project"), Map.of(),
+                List.of(violation("AEM-DEAD-001", "message", 1)), 10);
+        return new HtmlReportExporter().generateHtml(report);
+    }
+
+    private static int occurrences(String haystack, String needle) {
+        int count = 0;
+        for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length())) {
+            count++;
+        }
+        return count;
+    }
+
+    /** Reads {@code --name: #hex} declarations out of one CSS block. */
+    private static Map<String, String> cssVars(String styles, String selector) {
+        java.util.regex.Matcher block = java.util.regex.Pattern
+                .compile(java.util.regex.Pattern.quote(selector) + "\\s*\\{(.*?)\\}", java.util.regex.Pattern.DOTALL)
+                .matcher(styles);
+        Map<String, String> vars = new java.util.LinkedHashMap<>();
+        if (!block.find()) {
+            return vars;
+        }
+        java.util.regex.Matcher declaration = java.util.regex.Pattern
+                .compile("--([\\w-]+)\\s*:\\s*(#[0-9a-fA-F]{3,8})").matcher(block.group(1));
+        while (declaration.find()) {
+            vars.put(declaration.group(1), declaration.group(2));
+        }
+        return vars;
+    }
+
+    /** WCAG 2.x relative luminance and contrast ratio. */
+    private static double contrast(String foreground, String background) {
+        double a = luminance(foreground);
+        double b = luminance(background);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    }
+
+    private static double luminance(String hex) {
+        String h = hex.substring(1);
+        if (h.length() == 3) {
+            h = "" + h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+        }
+        double[] channels = new double[3];
+        for (int i = 0; i < 3; i++) {
+            double c = Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16) / 255.0;
+            channels[i] = c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
     }
 }
