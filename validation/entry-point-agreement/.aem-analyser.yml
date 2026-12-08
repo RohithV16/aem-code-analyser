@@ -1,0 +1,12 @@
+# Entry-point agreement fixture (issues #110, #111, #112).
+#
+# The muted rule and the committed gate are both here on purpose: the CLI, `mvn check` and
+# `gradle aemAnalyserCheck` must reach the same verdict from this one file. The baseline the proof
+# script writes accepts the remaining AEM-QUAL-008 finding, so `gate: failOn: NONE` is the only
+# reason a run with an error-severity finding left can pass.
+schemaVersion: 1
+rules:
+  AEM-DUP-001:
+    enabled: false
+gate:
+  failOn: NONE
