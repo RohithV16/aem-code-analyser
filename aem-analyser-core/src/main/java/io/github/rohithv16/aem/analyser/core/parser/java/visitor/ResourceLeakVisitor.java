@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.analyser.core.parser.java.visitor;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.ClassExpr;
@@ -31,6 +32,10 @@ public final class ResourceLeakVisitor {
             "getAdministrativeResourceResolver"
     );
 
+    /** Methods that release a resolver or session. */
+    private static final Set<String> RESOLVER_CLOSE_METHODS = Set.of("close");
+    private static final Set<String> SESSION_CLOSE_METHODS = Set.of("close", "logout");
+
     private static final Set<String> SESSION_LOGIN_METHODS = Set.of(
             "loginService",
             "loginAdministrative",
@@ -59,7 +64,9 @@ public final class ResourceLeakVisitor {
                 if (!isInsideTryWithResources(call) && !isDirectlyReturned(call)) {
                     String varName = findAssignedVariableName(call);
                     Node enclosingScope = findEnclosingScope(call);
-                    if (varName == null || enclosingScope == null || (!isClosedInScope(enclosingScope, varName, "close") && !isReturnedFromMethod(enclosingScope, varName))) {
+                    if (varName == null || enclosingScope == null
+                            || (!isReleased(call, varName, RESOLVER_CLOSE_METHODS)
+                                    && !isReturnedFromMethod(enclosingScope, varName))) {
                         int line = call.getRange().map(r -> r.begin.line).orElse(1);
                         int col = call.getRange().map(r -> r.begin.column).orElse(1);
                         leaks.add(new ResourceLeakFinding(
@@ -74,7 +81,9 @@ public final class ResourceLeakVisitor {
                 if (!isInsideTryWithResources(call) && !isDirectlyReturned(call)) {
                     String varName = findAssignedVariableName(call);
                     Node enclosingScope = findEnclosingScope(call);
-                    if (varName == null || enclosingScope == null || (!isClosedInScope(enclosingScope, varName, "logout") && !isClosedInScope(enclosingScope, varName, "close") && !isReturnedFromMethod(enclosingScope, varName))) {
+                    if (varName == null || enclosingScope == null
+                            || (!isReleased(call, varName, SESSION_CLOSE_METHODS)
+                                    && !isReturnedFromMethod(enclosingScope, varName))) {
                         int line = call.getRange().map(r -> r.begin.line).orElse(1);
                         int col = call.getRange().map(r -> r.begin.column).orElse(1);
                         leaks.add(new ResourceLeakFinding(
@@ -96,7 +105,9 @@ public final class ResourceLeakVisitor {
                             && !isBorrowedReceiver(call, factoryReceivers)) {
                         String varName = findAssignedVariableName(call);
                         Node enclosingScope = findEnclosingScope(call);
-                        if (varName == null || enclosingScope == null || (!isClosedInScope(enclosingScope, varName, "logout") && !isClosedInScope(enclosingScope, varName, "close") && !isReturnedFromMethod(enclosingScope, varName))) {
+                        if (varName == null || enclosingScope == null
+                                || (!isReleased(call, varName, SESSION_CLOSE_METHODS)
+                                        && !isReturnedFromMethod(enclosingScope, varName))) {
                             int line = call.getRange().map(r -> r.begin.line).orElse(1);
                             int col = call.getRange().map(r -> r.begin.column).orElse(1);
                             leaks.add(new ResourceLeakFinding(
@@ -743,14 +754,176 @@ public final class ResourceLeakVisitor {
         return null;
     }
 
-    private boolean isClosedInScope(Node scope, String varName, String closeMethod) {
-        for (MethodCallExpr call : scope.findAll(MethodCallExpr.class)) {
-            if (call.getNameAsString().equals(closeMethod)) {
-                var scopeExpr = call.getScope();
-                if (scopeExpr.isPresent() && scopeExpr.get().toString().equals(varName)) {
-                    return true;
+    /**
+     * True when every path from this acquisition to the method's exit releases the object.
+     *
+     * <p>A close anywhere in the method is not enough: it has to be reached from the acquisition and
+     * it has to run when the work in between throws or returns early. Two shapes qualify:
+     * <ol>
+     *   <li>a {@code close}/{@code logout} (or a same-file helper that closes its argument, e.g.
+     *       {@code closeQuietly(rr)}) in the {@code finally} of a {@code try} around the acquisition or
+     *       directly after it;</li>
+     *   <li>a close in the same block as the acquisition, after it, with no {@code return},
+     *       {@code throw}, {@code break} or {@code continue} between them and no call chained on a
+     *       call result ({@code rr.getResource(p).getName()}), which can fail before the close runs.</li>
+     * </ol>
+     * A close inside a branch of that block does not qualify: it runs on one path only. A checked
+     * exception from an ordinary intervening call is still treated as released: proving it leaks needs
+     * exception-flow analysis this visitor does not have, and flagging every
+     * {@code rr.commit(); rr.close();} would drown the finding that matters.
+     */
+    private boolean isReleased(Node acquisition, String varName, Set<String> closeMethods) {
+        if (varName == null) {
+            return false;
+        }
+        MethodDeclaration method = findEnclosingMethod(acquisition);
+        if (method == null) {
+            return false;
+        }
+        for (MethodCallExpr call : method.findAll(MethodCallExpr.class)) {
+            if (!releases(call, varName, closeMethods)) {
+                continue;
+            }
+            if (!isAfter(call, acquisition)) {
+                continue; // a close before the acquisition releases some other object
+            }
+            if (guaranteesRelease(call, acquisition)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when this call releases the named variable: {@code var.close()} / {@code var.logout()}. */
+    private static boolean releases(MethodCallExpr call, String varName, Set<String> closeMethods) {
+        return closeMethods.contains(call.getNameAsString()) && call.getArguments().isEmpty()
+                && call.getScope().map(scope -> scope.toString().equals(varName)).orElse(false);
+    }
+
+    /**
+     * True when the close runs on every path that leaves the acquisition: in a {@code finally} that
+     * covers it, or as a tail statement of its block with nothing between that can exit or fail.
+     */
+    private static boolean guaranteesRelease(MethodCallExpr close, Node acquisition) {
+        for (TryStmt tryStmt : coveringTries(acquisition)) {
+            if (tryStmt.getFinallyBlock().map(block -> block.isAncestorOf(close)).orElse(false)) {
+                return true;
+            }
+        }
+        return isTailOfSameBlock(close, acquisition);
+    }
+
+    /**
+     * The {@code try} statements whose {@code finally} would run for this acquisition: the ones it sits
+     * inside, and a {@code try} written directly after it in the same block (the common
+     * acquire-then-try/finally idiom).
+     */
+    private static List<TryStmt> coveringTries(Node acquisition) {
+        List<TryStmt> tries = new ArrayList<>();
+        Node current = acquisition;
+        while (current != null) {
+            if (current instanceof TryStmt tryStmt) {
+                tries.add(tryStmt);
+            }
+            current = current.getParentNode().orElse(null);
+        }
+        com.github.javaparser.ast.stmt.BlockStmt block =
+                acquisition.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).orElse(null);
+        com.github.javaparser.ast.stmt.Statement statement = block == null ? null : directStatement(acquisition, block);
+        if (block != null && statement != null) {
+            NodeList<com.github.javaparser.ast.stmt.Statement> statements = block.getStatements();
+            int index = statements.indexOf(statement);
+            for (int i = index + 1; i < statements.size(); i++) {
+                if (statements.get(i) instanceof TryStmt tryStmt) {
+                    tries.add(tryStmt);
                 }
             }
+        }
+        return tries;
+    }
+
+    /** The close is an unconditional tail statement of the acquisition's own block. */
+    private static boolean isTailOfSameBlock(MethodCallExpr close, Node acquisition) {
+        com.github.javaparser.ast.stmt.BlockStmt block =
+                acquisition.findAncestor(com.github.javaparser.ast.stmt.BlockStmt.class).orElse(null);
+        if (block == null) {
+            return false;
+        }
+        com.github.javaparser.ast.stmt.Statement from = directStatement(acquisition, block);
+        com.github.javaparser.ast.stmt.Statement to = directStatement(close, block);
+        if (from == null || to == null) {
+            return false; // one of them sits inside a branch: not the same path
+        }
+        NodeList<com.github.javaparser.ast.stmt.Statement> statements = block.getStatements();
+        int fromIndex = statements.indexOf(from);
+        int toIndex = statements.indexOf(to);
+        if (fromIndex < 0 || toIndex <= fromIndex) {
+            return false;
+        }
+        for (int i = fromIndex + 1; i < toIndex; i++) {
+            com.github.javaparser.ast.stmt.Statement statement = statements.get(i);
+            if (exitsEarly(statement) || callsIntoResult(statement)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The statement of {@code block} that contains {@code node}, or null when it is nested in a branch
+     * of that block (an {@code if}/{@code loop}/{@code try}/lambda runs on a path of its own).
+     */
+    private static com.github.javaparser.ast.stmt.Statement directStatement(Node node,
+                                                                          com.github.javaparser.ast.stmt.BlockStmt block) {
+        Node current = node;
+        while (current != null) {
+            Node parent = current.getParentNode().orElse(null);
+            if (parent == null) {
+                return null;
+            }
+            if (parent == block) {
+                return current instanceof com.github.javaparser.ast.stmt.Statement statement ? statement : null;
+            }
+            if (parent instanceof com.github.javaparser.ast.stmt.IfStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.ForStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.ForEachStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.WhileStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.DoStmt
+                    || parent instanceof com.github.javaparser.ast.stmt.SwitchStmt
+                    || parent instanceof TryStmt
+                    || parent instanceof com.github.javaparser.ast.expr.LambdaExpr
+                    || parent instanceof com.github.javaparser.ast.stmt.CatchClause) {
+                return null;
+            }
+            current = parent;
+        }
+        return null;
+    }
+
+    /** True when the statement leaves the method (or the loop) before the close could run. */
+    private static boolean exitsEarly(com.github.javaparser.ast.stmt.Statement statement) {
+        return statement.findAll(com.github.javaparser.ast.stmt.ReturnStmt.class).stream()
+                .anyMatch(node -> !inNestedCallable(node, statement))
+                || statement.findAll(com.github.javaparser.ast.stmt.ThrowStmt.class).stream()
+                .anyMatch(node -> !inNestedCallable(node, statement))
+                || !statement.findAll(com.github.javaparser.ast.stmt.BreakStmt.class).isEmpty()
+                || !statement.findAll(com.github.javaparser.ast.stmt.ContinueStmt.class).isEmpty();
+    }
+
+    /** True when the statement calls a method on the result of another call, which can fail first. */
+    private static boolean callsIntoResult(com.github.javaparser.ast.stmt.Statement statement) {
+        return statement.findAll(MethodCallExpr.class).stream()
+                .anyMatch(call -> call.getScope().filter(Expression::isMethodCallExpr).isPresent());
+    }
+
+    /** True when the node exits a lambda nested in the statement rather than the enclosing method. */
+    private static boolean inNestedCallable(Node node, com.github.javaparser.ast.stmt.Statement boundary) {
+        Node current = node;
+        while (current != null && current != boundary) {
+            if (current instanceof com.github.javaparser.ast.expr.LambdaExpr) {
+                return true;
+            }
+            current = current.getParentNode().orElse(null);
         }
         return false;
     }

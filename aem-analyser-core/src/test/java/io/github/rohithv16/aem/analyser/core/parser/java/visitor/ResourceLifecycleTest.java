@@ -1,0 +1,187 @@
+package io.github.rohithv16.aem.analyser.core.parser.java.visitor;
+
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
+import io.github.rohithv16.aem.analyser.core.model.perf.ResourceLeakFinding;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Paired probes for the resolver/session lifecycle. A close anywhere in the method is not a close: the
+ * shape that must be reported and the shape that must stay silent differ only in which paths reach it.
+ */
+class ResourceLifecycleTest {
+
+    private final Path file = Path.of("/mock/project/Service.java");
+
+    private List<ResourceLeakFinding> leaks(String source) {
+        CompilationUnit cu = StaticJavaParser.parse(source);
+        return new ResourceLeakVisitor().analyze(cu, file).leakFindings();
+    }
+
+    private static final String COMPONENT = """
+            class Service {
+                private ResourceResolverFactory factory;
+                private Repository repository;
+            """;
+
+    private void assertResolvers(List<ResourceLeakFinding> findings, int expected) {
+        long resolvers = findings.stream()
+                .filter(finding -> finding.kind() == ResourceLeakFinding.LeakKind.RESOURCE_RESOLVER)
+                .count();
+        assertEquals(expected, resolvers, () -> "unexpected resolver verdicts: " + findings);
+    }
+
+    // ── #132: closed on one path only ────────────────────────────────────────────────────────────
+
+    @Test
+    void earlyReturnBeforeCloseIsALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    String read(String path) throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        Resource resource = resolver.getResource(path);
+                        if (resource == null) {
+                            return null;
+                        }
+                        resolver.close();
+                        return resource.getName();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void throwingCallBeforeCloseIsALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    String read(String path) throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        String name = resolver.getResource(path).getName();
+                        resolver.close();
+                        return name;
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void reuseOfTheNameAfterCloseLeavesTheSecondResolverOpen() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void twice() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        resolver.close();
+                        resolver = factory.getServiceResourceResolver(null);
+                        resolver.commit();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void closeInsideABranchDoesNotCoverTheOtherPath() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void maybeClose(boolean fail) throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        if (fail) {
+                            resolver.close();
+                        }
+                        resolver.commit();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void closeInTryWithResourcesIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void managed() throws Exception {
+                        try (ResourceResolver resolver = factory.getServiceResourceResolver(null)) {
+                            resolver.commit();
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void closeInFinallyAfterTheAcquisitionIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void closed() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        try {
+                            resolver.commit();
+                        } finally {
+                            resolver.close();
+                        }
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void linearCloseWithoutEarlyExitIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void linear() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        resolver.commit();
+                        resolver.close();
+                    }
+                }
+                """);
+
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void sessionLogoutOnOnlyOnePathIsALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        Session session = repository.loginService("sub", null);
+                        if (!session.getRootNode().hasNodes()) {
+                            return;
+                        }
+                        session.logout();
+                    }
+                }
+                """);
+
+        assertEquals(1, findings.stream()
+                .filter(finding -> finding.kind() == ResourceLeakFinding.LeakKind.JCR_SESSION)
+                .count(), () -> "logout after an early return is not a logout on every path: " + findings);
+    }
+
+    @Test
+    void sessionLogoutInFinallyIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        Session session = repository.loginService("sub", null);
+                        try {
+                            session.getRootNode();
+                        } finally {
+                            session.logout();
+                        }
+                    }
+                }
+                """);
+
+        assertTrue(findings.stream()
+                .noneMatch(finding -> finding.kind() == ResourceLeakFinding.LeakKind.JCR_SESSION),
+                () -> "A finally logout releases the session: " + findings);
+    }
+}
