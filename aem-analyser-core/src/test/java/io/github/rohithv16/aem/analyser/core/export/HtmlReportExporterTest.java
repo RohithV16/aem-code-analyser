@@ -615,6 +615,43 @@ class HtmlReportExporterTest {
         assertTrue(html.contains("sortBy.addEventListener('change'"), html);
     }
 
+    /** The result counter must report the findings that exist, not just the rows that fit. */
+    @Test
+    void explorerCounterReportsTheRealTotalWhenRowsAreCapped() {
+        AnalysisReport report = new AnalysisReport(Path.of("/workspace/project"), Map.of(),
+                List.of(violation("AEM-DEAD-001", "one", 1), violation("AEM-DEAD-001", "two", 2),
+                        violation("AEM-DEAD-001", "three", 3), violation("AEM-DEAD-001", "four", 4),
+                        violation("AEM-DEAD-001", "five", 5)), 10);
+
+        String html = new HtmlReportExporter(java.time.Clock.systemUTC(), 2).generateHtml(report);
+
+        assertTrue(html.contains("<table id=\"violationsTable\" data-total=\"5\">"), html);
+        assertTrue(html.contains("var tableTotal = table ? Number(table.getAttribute('data-total')) || 0 : 0;"), html);
+        assertTrue(html.contains("' findings shown'") && html.contains("' not rendered'"), html);
+    }
+
+    /**
+     * A stale bookmark must not be able to hide every row behind a filter no chip represents. The
+     * deep link is validated against the state the page can actually render.
+     */
+    @Test
+    void deepLinkValuesOutsideTheRenderedStateAreIgnored() {
+        String html = reportWithOneFinding();
+        String script = html.substring(html.lastIndexOf("<script>"));
+
+        assertTrue(script.contains("if (severity === 'ERROR' || severity === 'WARNING'"
+                + " || severity === 'INFO')"), script);
+        assertTrue(script.contains("if (group === 'rule' || group === 'file')"), script);
+        assertTrue(script.contains("if (parts[0] === 'severity' || parts[0] === 'rule'"
+                + " || parts[0] === 'path')"), script);
+        assertTrue(script.contains("if (button.getAttribute('data-category') === category) knownCategory = true;"),
+                "category is validated against the chips the report rendered");
+        assertFalse(script.contains("if (params.get('severity')) activeFilter"),
+                "an unchecked hash value must not become the filter");
+    }
+
+    // ---------------------------------------------------------- robustness
+
     // ------------------------------------------------------------- helpers
 
     private String reportWithOneFinding() {

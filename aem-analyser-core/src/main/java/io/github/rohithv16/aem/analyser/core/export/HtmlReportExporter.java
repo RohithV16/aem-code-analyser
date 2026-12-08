@@ -406,7 +406,8 @@ public final class HtmlReportExporter implements ReportExporter {
         sb.append("      <span id=\"resultCount\" class=\"result-count\" aria-live=\"polite\"></span>\n");
         sb.append("    </div>\n");
 
-        sb.append("    <div class=\"table-scroll\">\n    <table id=\"violationsTable\">\n")
+        sb.append("    <div class=\"table-scroll\">\n    <table id=\"violationsTable\" data-total=\"")
+                .append(total).append("\">\n")
                 .append("      <caption class=\"visually-hidden\">Active findings, sortable by severity, ")
                 .append("rule and location</caption>\n")
                 .append("      <thead>\n")
@@ -1345,6 +1346,9 @@ public final class HtmlReportExporter implements ReportExporter {
               var resultCount = document.getElementById('resultCount');
               var table = document.getElementById('violationsTable');
               var tbody = table ? table.querySelector('tbody') : null;
+              // The table can render fewer rows than it counted (maxViolations); the counter has to
+              // report the real total or it contradicts the KPI strip and the tab label.
+              var tableTotal = table ? Number(table.getAttribute('data-total')) || 0 : 0;
 
               var activeFilter = 'all';
               var activeCategory = null;
@@ -1449,7 +1453,13 @@ public final class HtmlReportExporter implements ReportExporter {
                 if (!resultCount) return;
                 var list = rows();
                 var visible = list.filter(function (row) { return !row.hidden; }).length;
-                resultCount.textContent = visible + ' of ' + list.length + (list.length === 1 ? ' finding shown' : ' findings shown');
+                var total = tableTotal || list.length;
+                var text = visible + ' of ' + total
+                  + (total === 1 ? ' finding shown' : ' findings shown');
+                if (total > list.length) {
+                  text += ' · ' + (total - list.length) + ' not rendered';
+                }
+                resultCount.textContent = text;
               }
 
               function rebuildGroups() {
@@ -1746,19 +1756,34 @@ public final class HtmlReportExporter implements ReportExporter {
                   return;
                 }
                 var params = new URLSearchParams(hash.replace(/^#/, ''));
+                // A hand-edited or stale deep link must not leave the dashboard in a state the
+                // controls cannot explain (all rows hidden under no active chip). Only values the
+                // generated markup can represent are applied; anything else falls back to default
+                // and is dropped from the hash by the syncHash() at the end of init.
                 if (params.get('tab')) activateTab(params.get('tab'), false);
                 if (searchInput && params.get('q')) searchInput.value = params.get('q');
-                if (params.get('severity')) activeFilter = params.get('severity');
-                if (params.get('category')) activeCategory = params.get('category');
-                if (params.get('group')) {
-                  groupMode = params.get('group');
+                var severity = params.get('severity');
+                if (severity === 'ERROR' || severity === 'WARNING' || severity === 'INFO') {
+                  activeFilter = severity;
+                }
+                var category = params.get('category');
+                var knownCategory = false;
+                filterButtons.forEach(function (button) {
+                  if (button.getAttribute('data-category') === category) knownCategory = true;
+                });
+                if (category && knownCategory) activeCategory = category;
+                var group = params.get('group');
+                if (group === 'rule' || group === 'file') {
+                  groupMode = group;
                   if (groupBy) groupBy.value = groupMode;
                 }
                 var sort = params.get('sort');
                 if (sort) {
                   var parts = sort.split(':');
-                  sortKey = parts[0] || 'severity';
-                  sortDir = parts[1] === 'desc' ? 'desc' : 'asc';
+                  if (parts[0] === 'severity' || parts[0] === 'rule' || parts[0] === 'path') {
+                    sortKey = parts[0];
+                    sortDir = parts[1] === 'desc' ? 'desc' : 'asc';
+                  }
                 }
                 filterButtons.forEach(function (button) {
                   var isAll = button.getAttribute('data-filter') === activeFilter && !activeCategory;
