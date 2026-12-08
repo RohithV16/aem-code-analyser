@@ -290,4 +290,129 @@ class ResourceLifecycleTest {
 
         assertResolvers(findings, 1);
     }
+
+    // ── #115: an adapted session belongs to the resolver that owns it ────────────────────────────
+
+    private long sessions(List<ResourceLeakFinding> findings) {
+        return findings.stream()
+                .filter(finding -> finding.kind() == ResourceLeakFinding.LeakKind.JCR_SESSION)
+                .count();
+    }
+
+    @Test
+    void sessionAdaptedFromAResolverClosedInFinallyIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        try {
+                            Session session = resolver.adaptTo(Session.class);
+                            session.getNode("/content/acme");
+                        } finally {
+                            resolver.close();
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(0, sessions(findings),
+                () -> "Closing the owning resolver releases the adapted session: " + findings);
+        assertResolvers(findings, 0);
+    }
+
+    @Test
+    void sessionAdaptedFromAResolverClosedThroughAHelperIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        try {
+                            Session session = resolver.adaptTo(Session.class);
+                            session.getNode("/content/acme");
+                        } finally {
+                            closeQuietly(resolver);
+                        }
+                    }
+                    private static void closeQuietly(ResourceResolver resolver) {
+                        if (resolver != null) {
+                            resolver.close();
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(0, sessions(findings),
+                () -> "The helper closes the owner, so the session is released: " + findings);
+    }
+
+    @Test
+    void sessionAdaptedFromATryWithResourcesResolverIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        try (ResourceResolver resolver = factory.getServiceResourceResolver(null)) {
+                            Session session = resolver.adaptTo(Session.class);
+                            session.getNode("/content/acme");
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(0, sessions(findings), () -> "Ownership does not depend on the spelling: " + findings);
+    }
+
+    @Test
+    void sessionAdaptedFromAResolverNobodyClosesIsALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        Session session = resolver.adaptTo(Session.class);
+                        session.getNode("/content/acme");
+                    }
+                }
+                """);
+
+        assertEquals(1, sessions(findings), () -> "No close anywhere: the session is leaked: " + findings);
+        assertResolvers(findings, 1);
+    }
+
+    @Test
+    void sessionAdaptedFromAResolverClosedOnOnePathOnlyIsALeak() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read(boolean commit) throws Exception {
+                        ResourceResolver resolver = factory.getServiceResourceResolver(null);
+                        Session session = resolver.adaptTo(Session.class);
+                        session.getNode("/content/acme");
+                        if (commit) {
+                            resolver.close();
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(1, sessions(findings),
+                () -> "A resolver closed on one path does not own the session on the others: " + findings);
+    }
+
+    @Test
+    void sessionAdaptedFromANullInitialisedResolverClosedInFinallyIsSilent() {
+        List<ResourceLeakFinding> findings = leaks(COMPONENT + """
+                    void read() throws Exception {
+                        ResourceResolver resolver = null;
+                        try {
+                            resolver = factory.getServiceResourceResolver(null);
+                            Session session = resolver.adaptTo(Session.class);
+                            session.getNode("/content/acme");
+                        } finally {
+                            closeQuietly(resolver);
+                        }
+                    }
+                    private static void closeQuietly(ResourceResolver resolver) {
+                        if (resolver != null) {
+                            resolver.close();
+                        }
+                    }
+                }
+                """);
+
+        assertEquals(0, sessions(findings),
+                () -> "The placeholder declaration does not break ownership: " + findings);
+    }
 }

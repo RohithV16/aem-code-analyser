@@ -102,7 +102,8 @@ public final class ResourceLeakVisitor {
                     if (sessionType) {
                     if (!isInsideTryWithResources(call) && !isDirectlyReturned(call)
                             && !isScopeManagedByTryWithResources(call)
-                            && !isBorrowedReceiver(call, factoryReceivers)) {
+                            && !isBorrowedReceiver(call, factoryReceivers)
+                            && !isReceiverReleased(call, factoryReceivers)) {
                         String varName = findAssignedVariableName(call);
                         Node enclosingScope = findEnclosingScope(call);
                         if (varName == null || enclosingScope == null
@@ -973,6 +974,69 @@ public final class ResourceLeakVisitor {
             current = current.getParentNode().orElse(null);
         }
         return false;
+    }
+
+    /**
+     * True when the receiver of an {@code adaptTo(Session.class)} is a resolver this method owns and
+     * releases. Closing the owning resolver releases the adapted session, so that is not a leak — the
+     * same ownership test PERF-001 applies to the resolver, so the two rules cannot disagree.
+     */
+    private boolean isReceiverReleased(MethodCallExpr adaptTo, Set<String> factoryReceivers) {
+        Expression scope = adaptTo.getScope().orElse(null);
+        if (scope == null || !scope.isNameExpr()) {
+            return false;
+        }
+        String receiver = scope.asNameExpr().getNameAsString();
+        if (!isOwnedReceiver(receiver, adaptTo, factoryReceivers)) {
+            return false;
+        }
+        return isReleased(adaptTo, receiver, RESOLVER_CLOSE_METHODS);
+    }
+
+    /** A local resolver this method acquired from a factory, as opposed to a borrowed one. */
+    private boolean isOwnedReceiver(String receiver, Node context, Set<String> factoryReceivers) {
+        MethodDeclaration method = findEnclosingMethod(context);
+        if (method == null) {
+            return false;
+        }
+        Expression value = latestValueBefore(receiver, context, method);
+        return value instanceof MethodCallExpr acquisition
+                && isResourceResolverFactoryCall(acquisition, acquisition.getNameAsString(), factoryReceivers);
+    }
+
+    /**
+     * The expression that last gave the name its value before this point — an initializer or an
+     * assignment. A bare {@code null} placeholder is skipped: the resolver declared
+     * {@code ResourceResolver resolver = null;} is acquired later, usually inside the {@code try}.
+     */
+    private static Expression latestValueBefore(String name, Node context, MethodDeclaration method) {
+        long limit = position(context);
+        Expression latest = null;
+        long latestPosition = -1;
+        for (VariableDeclarator declarator : method.findAll(VariableDeclarator.class)) {
+            if (!declarator.getNameAsString().equals(name) || declarator.getInitializer().isEmpty()) {
+                continue;
+            }
+            Expression value = declarator.getInitializer().get();
+            long at = position(declarator);
+            if (value.isNullLiteralExpr() || at > limit || at <= latestPosition) {
+                continue;
+            }
+            latestPosition = at;
+            latest = value;
+        }
+        for (com.github.javaparser.ast.expr.AssignExpr assign : method.findAll(com.github.javaparser.ast.expr.AssignExpr.class)) {
+            if (!assign.getTarget().toString().equals(name) || assign.getValue().isNullLiteralExpr()) {
+                continue;
+            }
+            long at = position(assign);
+            if (at > limit || at <= latestPosition) {
+                continue;
+            }
+            latestPosition = at;
+            latest = assign.getValue();
+        }
+        return latest;
     }
 
     private boolean isDirectlyReturned(Node node) {
