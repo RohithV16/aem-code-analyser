@@ -138,6 +138,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`AEM-CLOUD-003` no longer reads every file in the project.** System-user discovery opened
+  each inventoried file as text and ran the repoinit regexes over every line, so on a 4.88 GB
+  reactor it read all 4.88 GB — including six generated JSON reports of ~500 MB each — and spent
+  48 s of a 51 s run doing it. The scan now honours `--max-file-size` exactly like the parsers:
+  the 19 files above the 10 MiB default account for 97% of the bytes and are skipped. On the
+  886-Java-file tree the rule phase fell from 46.2 s to 4.9 s and the warm run from 50.9 s to
+  9.3 s, with the findings unchanged (290 errors).
+
+- **A heap exhaustion is reported as a capacity error, not a failed gate.** `OutOfMemoryError` is
+  an `Error`, so it bypassed every handler, the JVM printed a bare stack trace and the process
+  exited 1 — the code CI reads as "the gate failed". It now prints one sentence naming `-Xmx` and
+  exits 3 (internal error). Measured on the same tree: the run fits in `-Xmx512m` (~540 MB peak
+  RSS), and at `-Xmx128m` it now fails with that message instead of a stack trace.
+
 - **`AEM-DEAD-005` matches clientlib categories on boundaries, not substrings.** Every `.html`,
   `.jsp`, `.js` and `.xml` file was a haystack and `content.contains(category)` decided a reference,
   so a `class="site-header"` — or any longer category loaded from a template — kept the orphaned

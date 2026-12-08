@@ -299,6 +299,53 @@ class AemCloudAndSecRulesTest {
     }
 
     @Test
+    void testAemCloud003_skipsSourcesAboveTheRunSizeCap(@TempDir Path tempDir) throws IOException {
+        Path repoinit = tempDir.resolve("config/repoinit.txt");
+        Files.createDirectories(repoinit.getParent());
+        Files.writeString(repoinit, "create service user capped-user\n");
+
+        Path javaPath = tempDir.resolve("core/CappedServiceImpl.java");
+        io.github.rohithv16.aem.analyser.core.model.serviceuser.SubserviceCall call =
+                new io.github.rohithv16.aem.analyser.core.model.serviceuser.SubserviceCall(
+                        "capped-subservice", "com.example.CappedServiceImpl", javaPath, 12, 8);
+
+        Path cfgPath = tempDir.resolve("ui.config/org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended-capped.cfg.json");
+        OSGiConfigNode config = new OSGiConfigNode(
+                cfgPath.toString(), cfgPath, null,
+                "org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~capped",
+                null, false, Set.of(), ConfigFormat.CFG_JSON);
+
+        ConfigPropertyNode mappingProp = new ConfigPropertyNode(
+                config.getId(), cfgPath, new SourceLocation(cfgPath, 2, 4),
+                "user.mapping", "user.mapping", "String[]",
+                "[\"com.example.core:capped-subservice=[capped-user]\"]", DataType.STRING, false);
+        config.addProperty(mappingProp);
+
+        ReferenceGraphBuilder.GraphBuildResult buildResult = new ReferenceGraphBuilder.GraphBuildResult(
+                new ReferenceGraph(), Collections.emptySet(), Collections.emptySet(),
+                Collections.emptyMap(), Map.of(config.getId(), config),
+                Collections.emptyMap(), Collections.emptyMap(), List.of(), List.of(), List.of(), List.of(),
+                List.of(call), null);
+
+        io.github.rohithv16.aem.analyser.core.discovery.FileInventory inventory =
+                io.github.rohithv16.aem.analyser.core.discovery.FileInventory.scan(tempDir);
+
+        // The declaration source is inside the default cap, so the mapped user resolves.
+        RuleContext within = new RuleContext(new ReferenceGraph(), buildResult, Set.of(), null, Set.of(),
+                tempDir, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), inventory,
+                io.github.rohithv16.aem.analyser.core.api.AnalysisContext.DEFAULT_MAX_FILE_SIZE_BYTES);
+        assertEquals(0, new AemCloud003Rule().evaluate(within).size());
+
+        // A cap smaller than the file skips it exactly like the parsers do, so the mapping has no
+        // declaration to point at. Generated multi-hundred-MB reports are skipped the same way.
+        RuleContext capped = new RuleContext(new ReferenceGraph(), buildResult, Set.of(), null, Set.of(),
+                tempDir, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), inventory, 10L);
+        List<Violation> violations = new AemCloud003Rule().evaluate(capped);
+        assertEquals(1, violations.size());
+        assertEquals("UNRESOLVED_SERVICE_USER", violations.get(0).subtype());
+    }
+
+    @Test
     void testAemCloud003_fileVaultJcrXmlDiscovered(@TempDir Path tempDir) throws IOException {
         Path jcrPath = tempDir.resolve("ui.content/jcr_root/home/users/system/vault-svc-user/.content.xml");
         Files.createDirectories(jcrPath.getParent());
