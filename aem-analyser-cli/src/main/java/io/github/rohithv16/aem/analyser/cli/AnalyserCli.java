@@ -554,6 +554,10 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
         if (!listRules && (explainRule == null || explainRule.isBlank())) {
             return OptionalInt.empty();
         }
+        OptionalInt formatProblem = validateMetaFormats();
+        if (formatProblem.isPresent()) {
+            return formatProblem;
+        }
         // Introspection must describe the run the user is about to make: the same config file, the
         // same --severity layer. Reading only the registry defaults made the catalogue disagree with
         // the report it explains.
@@ -575,6 +579,33 @@ public class AnalyserCli implements java.util.concurrent.Callable<Integer> {
             return OptionalInt.of(printRules(stdout, effective, tagFilter));
         }
         return OptionalInt.of(printExplain(stdout, explainRule, effective));
+    }
+
+    /**
+     * The meta commands print the text catalogue or JSON; any other {@code --format} value is a
+     * usage error, exactly as it is on an analysis run. Silently printing the text table for a typo
+     * (or for a report format the command never writes) made a CI step piping JSON fail on a run that
+     * reported success (#120).
+     */
+    private OptionalInt validateMetaFormats() {
+        for (String format : formats) {
+            String candidate = format == null ? "" : format.strip().toUpperCase(Locale.ROOT);
+            ReportFormat parsed;
+            try {
+                parsed = ReportFormat.valueOf(candidate);
+            } catch (IllegalArgumentException unknown) {
+                error("Unknown report format '" + format + "'. Supported formats: "
+                        + SUPPORTED_FORMATS + ".");
+                return OptionalInt.of(EXIT_USAGE);
+            }
+            if (parsed != ReportFormat.CONSOLE && parsed != ReportFormat.TEXT
+                    && parsed != ReportFormat.JSON) {
+                error("The meta commands print the text catalogue or JSON; '" + parsed
+                        + "' is a report format. Drop --format or use --format JSON.");
+                return OptionalInt.of(EXIT_USAGE);
+            }
+        }
+        return OptionalInt.empty();
     }
 
     /**
