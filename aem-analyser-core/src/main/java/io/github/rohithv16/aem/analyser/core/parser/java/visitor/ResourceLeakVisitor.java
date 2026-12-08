@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.analyser.core.parser.java.visitor;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.ClassExpr;
@@ -35,6 +36,14 @@ public final class ResourceLeakVisitor {
     /** Methods that release a resolver or session. */
     private static final Set<String> RESOLVER_CLOSE_METHODS = Set.of("close");
     private static final Set<String> SESSION_CLOSE_METHODS = Set.of("close", "logout");
+
+    /**
+     * DS lifecycle annotations. A field acquired under one of the activation annotations is owned by
+     * the component, so the matching {@code @Deactivate} is the only place that can release it.
+     * Simple names, because the annotation may be imported or written fully qualified.
+     */
+    private static final Set<String> ACTIVATION_ANNOTATIONS = Set.of("Activate", "Modified");
+    private static final String DEACTIVATE_ANNOTATION = "Deactivate";
 
     private static final Set<String> SESSION_LOGIN_METHODS = Set.of(
             "loginService",
@@ -792,16 +801,212 @@ public final class ResourceLeakVisitor {
                 return true;
             }
         }
+        return isReleasedByDeactivate(acquisition, varName, closeMethods);
+    }
+
+    /**
+     * True when a <em>field</em> is released by a close/logout written directly in the component's
+     * {@code @Deactivate} method, and the acquisition this finding is about is the component-owned
+     * value that field holds.
+     *
+     * <p>{@code @Activate} acquires into the field, {@code @Deactivate} releases it: the object lives
+     * exactly as long as the component instance, so no method-scoped close can exist and the
+     * intra-method search above is structurally unable to see the release. This is the only
+     * cross-method release accepted, and every part of it is checked:
+     * <ul>
+     *   <li>the variable must be a field of this class, and no parameter or local of the acquiring
+     *       method may shadow it — a local is still judged by the method-scoped rules, so a local that
+     *       only shares a name with a field closed elsewhere keeps reporting;</li>
+     *   <li>the acquisition must be the one that populates the field: the acquiring method carries
+     *       {@code @Activate}/{@code @Modified}, is reached by name from one, or is a setup method
+     *       nothing in the class calls ({@code open()}). A field a request path assigns — a method
+     *       called from a handler — is not component-owned state released at teardown, so it keeps
+     *       reporting;</li>
+     *   <li>the release must be a statement of the {@code @Deactivate} method itself, not a call into
+     *       a helper: a helper can be invoked from anywhere (a request thread), so it proves nothing
+     *       about teardown. Nor may a {@code return}/{@code throw} earlier in {@code @Deactivate}
+     *       skip it.</li>
+     * </ul>
+     */
+    private boolean isReleasedByDeactivate(Node acquisition, String varName, Set<String> closeMethods) {
+        String name = simpleName(varName);
+        if (name.isBlank()) {
+            return false;
+        }
+        MethodDeclaration acquiring = findEnclosingMethod(acquisition);
+        if (acquiring == null) {
+            return false;
+        }
+        ClassOrInterfaceDeclaration type = acquiring.findAncestor(ClassOrInterfaceDeclaration.class).orElse(null);
+        if (type == null || !isField(type, acquiring, name)) {
+            return false;
+        }
+        if (!isActivationPath(acquiring, type)) {
+            return false;
+        }
+        MethodDeclaration deactivate = type.getMethods().stream()
+                .filter(method -> hasAnnotation(method, DEACTIVATE_ANNOTATION))
+                .findFirst().orElse(null);
+        if (deactivate == null || declaresLocal(deactivate, name)) {
+            return false;
+        }
+        for (MethodCallExpr call : deactivate.findAll(MethodCallExpr.class)) {
+            if (releases(call, name, closeMethods) && runsAtTeardown(deactivate, call)) {
+                return true;
+            }
+        }
         return false;
+    }
+
+    /** True when {@code name} is a field of this class and the acquiring method does not shadow it. */
+    private static boolean isField(ClassOrInterfaceDeclaration type, MethodDeclaration acquiring, String name) {
+        boolean declared = type.getFields().stream()
+                .anyMatch(field -> field.getVariables().stream()
+                        .anyMatch(variable -> variable.getNameAsString().equals(name)));
+        if (!declared) {
+            return false;
+        }
+        boolean shadowed = acquiring.getParameters().stream()
+                .anyMatch(parameter -> parameter.getNameAsString().equals(name))
+                || acquiring.findAll(VariableDeclarator.class).stream()
+                .anyMatch(variable -> variable.getNameAsString().equals(name));
+        return !shadowed;
+    }
+
+    /**
+     * True when the acquiring method is how the component populates the field, rather than a path a
+     * request can take:
+     * <ul>
+     *   <li>it carries {@code @Activate}/{@code @Modified}, or is reached by name from a method that
+     *       does ({@code activate() -> init()});</li>
+     *   <li>or nothing in this class calls it, so the only thing that can run it is the container
+     *       activating the component (or a test) — the {@code open()} / {@code bind()} setup method
+     *       idiom.</li>
+     * </ul>
+     * A method a request handler calls is neither: {@code open()} called from {@code render()} is on
+     * a request path, so the acquisition keeps reporting. The limitation is honest — a public setup
+     * method invoked only from another compilation unit looks uncalled here — and is bounded: the
+     * field storage itself is still reported by AEM-QUAL-004.
+     */
+    private boolean isActivationPath(MethodDeclaration method, ClassOrInterfaceDeclaration type) {
+        if (isLifecycleAnnotated(method)) {
+            return true;
+        }
+        return callersOf(method, type).isEmpty() || reachesLifecycle(method, type, new HashSet<>());
+    }
+
+    /** True when some chain of same-class callers leads to an activation entry point. */
+    private boolean reachesLifecycle(MethodDeclaration method, ClassOrInterfaceDeclaration type,
+                                     Set<String> visited) {
+        if (isLifecycleAnnotated(method)) {
+            return true;
+        }
+        if (!visited.add(signature(method))) {
+            return false;
+        }
+        for (MethodDeclaration caller : callersOf(method, type)) {
+            if (reachesLifecycle(caller, type, visited)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLifecycleAnnotated(MethodDeclaration method) {
+        return ACTIVATION_ANNOTATIONS.stream().anyMatch(annotation -> hasAnnotation(method, annotation));
+    }
+
+    /** The methods of this class that call {@code method} by name and arity, excluding itself. */
+    private List<MethodDeclaration> callersOf(MethodDeclaration method,
+                                              ClassOrInterfaceDeclaration type) {
+        List<MethodDeclaration> callers = new ArrayList<>();
+        for (MethodCallExpr call : type.findAll(MethodCallExpr.class)) {
+            if (!call.getNameAsString().equals(method.getNameAsString())
+                    || call.getArguments().size() != method.getParameters().size()) {
+                continue;
+            }
+            MethodDeclaration caller = findEnclosingMethod(call);
+            if (caller != null && caller != method) {
+                callers.add(caller);
+            }
+        }
+        return callers;
+    }
+
+    private static String signature(MethodDeclaration method) {
+        return method.getNameAsString() + "/" + method.getParameters().size();
+    }
+
+    private static boolean hasAnnotation(MethodDeclaration method, String annotationName) {
+        return method.getAnnotations().stream()
+                .anyMatch(annotation -> simpleName(annotation.getNameAsString()).equals(annotationName));
+    }
+
+    /** A parameter or local of the method, which would make the name a different object. */
+    private static boolean declaresLocal(MethodDeclaration method, String name) {
+        return method.getParameters().stream().anyMatch(parameter -> parameter.getNameAsString().equals(name))
+                || method.findAll(VariableDeclarator.class).stream()
+                .anyMatch(variable -> variable.getNameAsString().equals(name));
+    }
+
+    /**
+     * True when the close is reached by the normal statement flow of the teardown method: not inside
+     * a lambda, and not preceded by a {@code return} or {@code throw} at the same level.
+     */
+    private static boolean runsAtTeardown(MethodDeclaration method,
+                                          com.github.javaparser.ast.expr.MethodCallExpr close) {
+        if (close.findAncestor(com.github.javaparser.ast.expr.LambdaExpr.class).isPresent()) {
+            return false;
+        }
+        com.github.javaparser.ast.stmt.BlockStmt body = method.getBody().orElse(null);
+        if (body == null) {
+            return false;
+        }
+        com.github.javaparser.ast.stmt.Statement at = enclosingStatement(close, body);
+        if (at == null) {
+            return false;
+        }
+        int index = body.getStatements().indexOf(at);
+        for (int i = 0; i < index; i++) {
+            if (exitsEarly(body.getStatements().get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The statement of {@code block} that contains {@code node}, however deeply it is nested. */
+    private static com.github.javaparser.ast.stmt.Statement enclosingStatement(Node node,
+                                                                             com.github.javaparser.ast.stmt.BlockStmt block) {
+        Node current = node;
+        while (current != null && current.getParentNode().orElse(null) != block) {
+            current = current.getParentNode().orElse(null);
+        }
+        return current instanceof com.github.javaparser.ast.stmt.Statement statement ? statement : null;
+    }
+
+    /** The bare name of a field access written as {@code this.field}. */
+    private static String simpleName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String trimmed = name.trim();
+        return trimmed.startsWith("this.") ? trimmed.substring("this.".length()) : trimmed;
     }
 
     /** True when this call releases the named variable: {@code var.close()}, or a helper closing it. */
     private boolean releases(MethodCallExpr call, String varName, Set<String> closeMethods) {
         if (closeMethods.contains(call.getNameAsString()) && call.getArguments().isEmpty()
-                && call.getScope().map(scope -> scope.toString().equals(varName)).orElse(false)) {
+                && call.getScope().map(scope -> refersTo(scope, varName)).orElse(false)) {
             return true;
         }
         return closesViaHelper(call, varName, closeMethods);
+    }
+
+    /** True when the expression names the variable, with or without a {@code this.} qualifier. */
+    private static boolean refersTo(Expression scope, String varName) {
+        String text = simpleName(scope.toString());
+        return !text.isEmpty() && text.equals(simpleName(varName));
     }
 
     /**

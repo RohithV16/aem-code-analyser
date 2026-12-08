@@ -347,7 +347,7 @@
         "subtype": "UNCLOSED_RESOURCE_RESOLVER"
       },
       "negativeProbe": {
-        "path": "core/src/main/java/com/probe/ProbeComponents.java"
+        "path": "core/src/main/java/com/probe/ProbeLifecycle.java"
       }
     },
     {
@@ -359,7 +359,7 @@
         "subtype": "UNCLOSED_JCR_SESSION"
       },
       "negativeProbe": {
-        "path": "core/src/main/java/com/probe/ProbeComponents.java"
+        "path": "core/src/main/java/com/probe/ProbeLifecycle.java"
       }
     },
     {

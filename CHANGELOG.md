@@ -170,6 +170,15 @@ All notable changes to this project are documented here. The format follows
   (directly or through the helper), not only when it is a try-with-resources resource — including the
   `ResourceResolver resolver = null; … resolver = factory…;` shape. The suggested remedy no longer
   tells the caller to log out a session the resolver still owns.
+
+- **AEM-PERF-001/002 accept a component field released in `@Deactivate`.** A resolver or session a
+  component acquires into a field — in `@Activate`, in a method `@Activate` calls, or in a setup
+  method such as `open()` that nothing in the class calls — and closes or logs out in `@Deactivate` is
+  the correct DS lifecycle, and the release is now matched across the two methods. The finding still
+  fires when the field is closed only inside a helper (it can run from a request thread), when a local
+  of the same name shadows the field, when the field is populated from a request path, when
+  `@Deactivate` forgets the close, and when a `return` before the close can skip it. `AEM-QUAL-004`
+  keeps reporting the field storage, which is the finding that actually describes it.
 - **A scalar rule entry in `.aem-analyser.yml` is described as one.** `AEM-SEC-001: ERROR` and a
   misspelt property under a rule used to print `unexpected setting 'AEM-SEC-001' … Allowed top-level
   keys are …`, pointing at the top of a file where nothing was wrong. The message now names the rule
