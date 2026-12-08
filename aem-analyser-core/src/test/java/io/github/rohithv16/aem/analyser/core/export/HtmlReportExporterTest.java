@@ -596,6 +596,25 @@ class HtmlReportExporterTest {
         assertTrue(html.contains("aria-label=\"Severity distribution: 1 error, 2 warnings, 0 info\""), html);
     }
 
+    /**
+     * Below 760px the stacked layout hides the table header row, which took the only sort control
+     * with it. A labelled select mirrors the same state and survives the breakpoint.
+     */
+    @Test
+    void sortControlIsLabelledAndCoversEverySortableColumn() {
+        String html = reportWithOneFinding();
+
+        assertTrue(html.contains("<label class=\"field\" for=\"sortBy\">Sort"), html);
+        assertTrue(html.contains("<select id=\"sortBy\">"), html);
+        for (String option : List.of("severity:asc", "severity:desc", "rule:asc", "rule:desc",
+                "path:asc", "path:desc")) {
+            assertTrue(html.contains("value=\"" + option + "\""), "sort control must offer " + option);
+        }
+        assertTrue(html.contains("if (sortBy) sortBy.value = sortKey + ':' + sortDir;"),
+                "a header click has to write the sort back into the select");
+        assertTrue(html.contains("sortBy.addEventListener('change'"), html);
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String reportWithOneFinding() {

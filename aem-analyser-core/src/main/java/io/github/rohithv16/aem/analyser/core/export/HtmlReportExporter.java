@@ -385,6 +385,17 @@ public final class HtmlReportExporter implements ReportExporter {
                 .append("          <option value=\"rule\">Rule</option>\n")
                 .append("          <option value=\"file\">File</option>\n")
                 .append("        </select>\n      </label>\n");
+        // The sortable column headers are hidden by the stacked mobile layout, so the same sort
+        // state needs a control that survives it (and gives keyboard users a labelled alternative).
+        sb.append("      <label class=\"field\" for=\"sortBy\">Sort\n")
+                .append("        <select id=\"sortBy\">\n")
+                .append("          <option value=\"severity:asc\">Severity, errors first</option>\n")
+                .append("          <option value=\"severity:desc\">Severity, errors last</option>\n")
+                .append("          <option value=\"rule:asc\">Rule, A to Z</option>\n")
+                .append("          <option value=\"rule:desc\">Rule, Z to A</option>\n")
+                .append("          <option value=\"path:asc\">Location, A to Z</option>\n")
+                .append("          <option value=\"path:desc\">Location, Z to A</option>\n")
+                .append("        </select>\n      </label>\n");
         sb.append("      <div class=\"tools\">\n")
                 .append("        <button id=\"resetFilters\" class=\"btn\" type=\"button\">Reset</button>\n")
                 .append("        <button id=\"exportCsv\" class=\"btn\" type=\"button\">CSV</button>\n")
@@ -1330,6 +1341,7 @@ public final class HtmlReportExporter implements ReportExporter {
               var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tab'));
               var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
               var groupBy = document.getElementById('groupBy');
+              var sortBy = document.getElementById('sortBy');
               var resultCount = document.getElementById('resultCount');
               var table = document.getElementById('violationsTable');
               var tbody = table ? table.querySelector('tbody') : null;
@@ -1492,6 +1504,7 @@ public final class HtmlReportExporter implements ReportExporter {
               }
 
               function updateSortIndicators() {
+                if (sortBy) sortBy.value = sortKey + ':' + sortDir;
                 if (!table) return;
                 Array.prototype.slice.call(table.querySelectorAll('th.sortable')).forEach(function (th) {
                   var active = th.getAttribute('data-sort') === sortKey;
@@ -1574,6 +1587,13 @@ public final class HtmlReportExporter implements ReportExporter {
                   rebuildGroups();
                   updateCount();
                   syncHash();
+                });
+              }
+
+              if (sortBy) {
+                sortBy.addEventListener('change', function () {
+                  var parts = String(sortBy.value).split(':');
+                  sortRows(parts[0], parts[1] === 'desc' ? 'desc' : 'asc');
                 });
               }
 
