@@ -127,6 +127,45 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A scalar rule entry in `.aem-analyser.yml` is described as one.** `AEM-SEC-001: ERROR` and a
+  misspelt property under a rule used to print `unexpected setting 'AEM-SEC-001' … Allowed top-level
+  keys are …`, pointing at the top of a file where nothing was wrong. The message now names the rule
+  and the accepted two-line form, or the unknown property and the rule that owns it; the hint no
+  longer recommends the single-line form the loader cannot parse.
+
+- **`--list-rules`/`--explain` explain an unreadable config the way an analysis run does.** They
+  used to print Jackson's class names, reference chain and `[Source: …]` fragment; both now use the
+  same one-sentence diagnostic as the analysis path.
+
+- **`-o out/aem.sarif` writes the SARIF report.** The extension of an `-o` file path now selects the
+  format (`sarif`, `json`, `xml`, `txt`/`log`, `html`/`htm`) and adds it to the run, as `--help`
+  promised; previously the path only relocated the HTML dashboard and `--no-html` wrote nothing.
+
+- **`--no-cache` and `--no-sonar` complete in every shell.** picocli's bash generator omits the
+  negated spelling of a `negatable` option, and zsh/fish were rendered from the same name list, so
+  all three scripts now include the negated names; a test asserts every name the parser accepts
+  appears in each script.
+
+- **`--list-rules`/`--explain` reject a bad `--format`.** An unknown name previously printed the
+  text table with exit 0, so `--format jsn` broke a CI step that expected JSON; it now exits 2 with
+  the canonical message, and a report-only format is rejected with the two shapes the meta commands
+  print.
+
+- **`--diagnose`, `--explain` and `--severity` accept SonarJava ids.** `java:S106:path:line` was
+  split at the first colon and looked up as rule `JAVA`; the selector now splits at the last two
+  colons, and one shared `RuleRegistry.lookup` resolves first-party and `java:S*` ids for the CLI and
+  MCP alike.
+
+- **`--timeout` is a budget for the whole analysis.** It only guarded the Java parse loop, so a run
+  could take 60× the budget, print `GATE PASSED` and exit 0. One deadline is fixed before the first
+  file is read and checked between phases and before every rule evaluator; expiry stops the run as
+  incomplete — exit 2 with a message naming the phase, never a gate verdict. A phase already running
+  is allowed to finish.
+
+- **`FILE_TOO_LARGE` reports the limit the user set.** A sub-MiB `--max-file-size` was divided by
+  1048576 and printed as `exceeds 0 MiB`; the diagnostic now says `exceeds 100 bytes` (and
+  `10485760 bytes (10 MiB)` for larger limits).
+
 - **A stale or malformed `--baseline` is a usage error (exit 2), not an internal crash (exit 3).**
   A baseline written before the fingerprint fix (`schemaVersion: 1`), unreadable JSON or an unknown
   field is user input the run can reject: the message names the baseline file and what is wrong with
